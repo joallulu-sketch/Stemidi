@@ -15,7 +15,7 @@ jobs:
         include:
           - name: Windows
             os: windows-latest
-            cmake_args: -G "Visual Studio 17 2022" -A x64
+            cmake_args: -A x64
             artifact: AudioToMidi-Windows-VST3
           - name: macOS
             os: macos-latest
