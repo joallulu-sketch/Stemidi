@@ -1,0 +1,98 @@
+name: Build AudioToMidi
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows
+            os: windows-latest
+            cmake_args: -G "Visual Studio 17 2022" -A x64
+            artifact: AudioToMidi-Windows-VST3
+          - name: macOS
+            os: macos-latest
+            cmake_args: -G Xcode -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
+            artifact: AudioToMidi-macOS-VST3-AU
+          - name: Linux
+            os: ubuntu-24.04
+            cmake_args: -G Ninja
+            artifact: AudioToMidi-Linux-VST3
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build libasound2-dev libx11-dev libxext-dev libxrandr-dev \
+            libxinerama-dev libxcursor-dev libfreetype-dev libfontconfig1-dev libgl-dev xvfb
+
+      - name: Configure
+        run: cmake -S . -B build ${{ matrix.cmake_args }} -DCMAKE_BUILD_TYPE=Release -DA2M_BUILD_HOST_TEST=ON
+
+      - name: Build
+        run: cmake --build build --config Release --parallel 4
+
+      - name: Detector accuracy test
+        shell: bash
+        run: |
+          exe=$(find build -type f \( -name AnalyzerTest -o -name AnalyzerTest.exe \) | head -n 1)
+          "$exe"
+
+      - name: End-to-end VST3 host test
+        shell: bash
+        run: |
+          plug=$(find build -type d -name "AudioToMidi.vst3" | head -n 1)
+          synth=$(find build -type d -name "A2M Test Synth.vst3" | head -n 1)
+          exe=$(find build -type f \( -name A2MHostTest -o -name A2MHostTest.exe \) -not -path "*.dSYM*" | head -n 1)
+          if [ "$RUNNER_OS" = "Linux" ]; then xvfb-run -a "$exe" "$plug" "$synth"; else "$exe" "$plug" "$synth"; fi
+
+      - name: pluginval (strictness 5)
+        shell: bash
+        run: |
+          plug=$(find build -type d -name "AudioToMidi.vst3" | head -n 1)
+          case "$RUNNER_OS" in
+            Windows) curl -sL -o pv.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_Windows.zip; unzip -q pv.zip; ./pluginval.exe --strictness-level 5 --skip-gui-tests --validate "$plug" ;;
+            macOS)   curl -sL -o pv.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_macOS.zip; unzip -q pv.zip; ./pluginval.app/Contents/MacOS/pluginval --strictness-level 5 --skip-gui-tests --validate "$plug" ;;
+            Linux)   curl -sL -o pv.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_Linux.zip; unzip -q pv.zip; xvfb-run -a ./pluginval --strictness-level 5 --skip-gui-tests --validate "$plug" ;;
+          esac
+
+      - name: Package
+        shell: bash
+        run: |
+          mkdir -p dist
+          plug=$(find build -type d -name "AudioToMidi.vst3" | head -n 1)
+          cp -R "$plug" dist/
+          au=$(find build -type d -name "AudioToMidi.component" | head -n 1 || true)
+          if [ -n "$au" ]; then cp -R "$au" dist/; fi
+          cp README.md dist/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: dist
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: artifacts }
+      - name: Zip
+        run: cd artifacts && for d in */; do zip -qr "${d%/}.zip" "$d"; done
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: artifacts/*.zip

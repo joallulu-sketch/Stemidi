@@ -1,0 +1,131 @@
+# AudioToMidi
+
+A VST3 plugin (plus AU on macOS) that listens to an audio track, converts what it hears to MIDI, and
+plays those notes through any VST3 instrument you choose, all inside one insert slot. It works with Cubase
+and any other VST3 host.
+
+![AudioToMidi editor](docs/screenshot.png)
+
+## What it does
+
+1. **Detect notes.** Three detection modes:
+   - **Mono**: melody, bass, vocals and lead lines, using a YIN pitch tracker with octave-error protection.
+   - **Poly**: chords on keys or guitar, using harmonic-salience multi-pitch estimation (up to 8 voices).
+   - **Drums**: kick, snare and hi-hat hits, mapped to GM notes 36, 38 and 42.
+2. **Replace with an instrument.** Load any VST3 instrument (or AU on macOS) inside the plugin. The detected
+   notes play it in time with the track, and the *Instrument Mix* knob blends or fully replaces the original audio.
+3. **Capture MIDI.**
+   - Record the notes while Cubase plays, then drag the result straight onto a Cubase track or export a `.mid` file.
+   - You can also drop or choose an audio file to convert it offline.
+
+## Installing in Cubase
+
+| OS | Copy `AudioToMidi.vst3` to |
+|---|---|
+| Windows | `C:\Program Files\Common Files\VST3\` |
+| macOS | `/Library/Audio/Plug-Ins/VST3/` (and `AudioToMidi.component` to `/Library/Audio/Plug-Ins/Components/`) |
+
+Restart Cubase. If the plugin doesn't appear, open **Studio > VST Plug-in Manager**, click **Rescan**,
+and check the blocklist. On macOS, if Gatekeeper blocks an unsigned build, run
+`xattr -dr com.apple.quarantine /Library/Audio/Plug-Ins/VST3/AudioToMidi.vst3`.
+
+## Using it in Cubase
+
+### Replace an audio track with a VST instrument (live)
+1. On the audio track, add **AudioToMidi** as an **Insert** effect (category *Analyzer*).
+2. Pick a **Detection Mode** that matches the material: Mono for bass or vocal, Poly for piano or guitar chords, Drums for a drum loop.
+3. Click **Choose Instrument > Scan for plug-ins...**, run the scan once, close the scanner, then pick your
+   instrument from the menu (for example HALion Sonic, Groove Agent or Retrologue). **Open Editor** shows its panel.
+4. Press play. Set **Instrument Mix** to 100% to hear only the instrument, or lower it to layer the instrument with the original.
+5. Adjust detection:
+   - **Threshold**: raise it if room noise or bleed triggers notes.
+   - **Sensitivity**: raise it to catch soft notes; lower it if you get extra notes.
+   - **Lowest/Highest**: limit the pitch range to the instrument you're converting.
+   - **Min Length**: drops short glitches.
+
+The plugin reports its latency (about 107 ms at 48 kHz) to Cubase, and Cubase's delay compensation keeps
+the generated instrument in time with the rest of the project during playback. When monitoring a live input,
+use Cubase's **Constrain Delay Compensation** button or monitor the dry signal.
+
+### Turn it into real MIDI on the Cubase timeline
+1. Enable **Capture while Cubase plays**, then play the section you want to convert.
+2. Optional: choose **Quantize** (1/4 down to 1/32, or triplets) for the export.
+3. Get the MIDI into the project:
+   - **Drag**: grab **Drag MIDI to Cubase** and drop it onto an instrument or MIDI track. With
+     *Keep project position* on, the part starts at bar 1, so drop it at bar 1 (or the left locator) and the notes
+     line up with the audio.
+   - **Export**: click **Export .mid** and use **File > Import > MIDI File** in Cubase.
+4. Assign any VST instrument to that track as usual. You can now edit the notes in the Key Editor.
+
+You can also click **Analyse Audio File** (or drag a WAV, AIFF, FLAC, MP3 or OGG file onto the plugin window) to
+convert a whole file offline. Positions assume the file starts at bar 1 at the current project tempo.
+
+### Live MIDI routing (optional)
+**Send MIDI out** sends the detected notes on the plugin's MIDI output on the chosen **MIDI Ch**. In hosts that
+expose MIDI outputs from insert effects, you can select that output as the input of a MIDI or instrument track.
+If your Cubase version doesn't list it, use the built-in instrument or the drag-and-drop workflow above.
+
+## Controls
+
+| Control | What it does |
+|---|---|
+| Detection Mode | Mono / Poly / Drums |
+| Threshold (dB) | Input level below which the plugin treats audio as silence |
+| Sensitivity (%) | Higher values detect softer or less clear notes |
+| Min Length (ms) | Minimum note duration |
+| Dynamics (%) | 0 = every note at velocity 100; 100 = full dynamic range from the input level |
+| Lowest / Highest | Pitch range searched |
+| Max Voices | Poly mode only: maximum notes per chord |
+| Transpose | Shifts the generated notes in semitones (for example, play bass audio an octave up on a synth) |
+| Play instrument | Turns the hosted instrument on or off |
+| Instrument Mix | 0% = original audio only, 100% = instrument only |
+| MIDI Ch | Channel used for the MIDI output and exported files |
+| Quantize / Keep project position | Export options |
+
+All controls are automatable in Cubase. The chosen instrument, its settings and any captured MIDI are saved
+with your Cubase project.
+
+## Accuracy and limitations
+
+The included test (`AnalyzerTest`) measures detection on synthetic material at 44.1, 48 and 96 kHz:
+
+| Material | Recall | Precision | Avg onset error |
+|---|---|---|---|
+| Mono melody (sawtooth, C2–C6, legato and repeats) | 100% | 94–96% | ~4 ms |
+| Mono bass (plucked, E1–B2) | 88–100% | 88–100% | ~1 ms |
+| Poly 4-note chords (with octave doublings) | 63–69% | 87–96% | ~2 ms |
+| Drums (kick / snare / hat, incl. simultaneous hits) | 90–100% | 82–93% | <1 ms |
+
+- **Poly mode can't separate a note from the same note an octave above.** Octave doublings in a chord are usually
+  merged into one note, and dense mixes are harder than solo instruments. Use it on isolated stems for best results.
+- **Mono mode expects one note at a time.** Reverb tails and heavy distortion reduce accuracy.
+- **Drum mode classifies into three classes only**: kick, snare and hi-hat.
+
+## Building from source
+
+Requirements: CMake 3.22+, a C++17 compiler (Visual Studio 2022, Xcode 14+, or GCC/Clang on Linux).
+
+```
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --config Release
+```
+
+JUCE 8.0.4 is downloaded automatically, or placed in `./JUCE`. The VST3 is written to
+`build/AudioToMidi_artefacts/Release/VST3/`.
+
+Add `-DA2M_BUILD_HOST_TEST=ON` to also build an end-to-end test. That test loads the built VST3 the way a DAW does, loads a
+test synth inside it, feeds a melody, and checks the MIDI timing and the instrument's pitch:
+
+```
+build/A2MHostTest_artefacts/Release/A2MHostTest build/.../AudioToMidi.vst3 "build/.../A2M Test Synth.vst3"
+```
+
+The GitHub Actions workflow in `.github/workflows/build.yml` builds Windows and macOS (universal) binaries on every push. It
+runs both tests and [pluginval](https://github.com/Tracktion/pluginval) at strictness 5, and uploads the plugins as artifacts.
+Tagging a commit `v1.0.0` publishes a release.
+
+## License
+
+AudioToMidi's own source code is yours. It is built on [JUCE](https://juce.com), which is dual-licensed under
+AGPLv3 or a commercial JUCE license. If you distribute closed-source binaries, you need a JUCE license that covers it
+(JUCE offers a free Starter tier below a revenue limit). VST is a trademark of Steinberg Media Technologies GmbH.
