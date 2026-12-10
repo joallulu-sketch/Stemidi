@@ -18,7 +18,7 @@ jobs:
             cmake_args: -A x64
             artifact: AudioToMidi-Windows-VST3
           - name: macOS
-            os: macos-latest
+            os: macos-15
             cmake_args: -G Xcode -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
             artifact: AudioToMidi-macOS-VST3-AU
           - name: Linux
@@ -62,7 +62,7 @@ jobs:
         run: |
           plug=$(find build -type d -name "AudioToMidi.vst3" | head -n 1)
           case "$RUNNER_OS" in
-            Windows) curl -sL -o pv.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_Windows.zip; unzip -q pv.zip; ./pluginval.exe --strictness-level 5 --skip-gui-tests --validate "$plug" ;;
+            Windows) curl -sL -o pv.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_Windows.zip; pwsh -NoProfile -Command "Expand-Archive -Force pv.zip -DestinationPath ."; ls; ./pluginval.exe --strictness-level 5 --skip-gui-tests --validate "$plug" ;;
             macOS)   curl -sL -o pv.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_macOS.zip; unzip -q pv.zip; ./pluginval.app/Contents/MacOS/pluginval --strictness-level 5 --skip-gui-tests --validate "$plug" ;;
             Linux)   curl -sL -o pv.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_Linux.zip; unzip -q pv.zip; xvfb-run -a ./pluginval --strictness-level 5 --skip-gui-tests --validate "$plug" ;;
           esac
