@@ -18,7 +18,7 @@ jobs:
             cmake_args: -A x64
             artifact: Stemidi-Windows-VST3
           - name: macOS
-            os: macos-15
+            os: macos-15-intel
             cmake_args: -G Xcode -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
             artifact: Stemidi-macOS-VST3-AU
           - name: Linux
