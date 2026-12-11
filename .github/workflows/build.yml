@@ -101,7 +101,12 @@ jobs:
       - uses: actions/download-artifact@v4
         with: { path: artifacts }
       - name: Zip
-        run: cd artifacts && for d in */; do zip -qr "${d%/}.zip" "$d"; done
+        run: |
+          cd artifacts
+          chmod +x Stemidi-macOS-VST3-AU/*/Contents/MacOS/* || true
+          (cd Stemidi-Windows-VST3 && zip -qr ../Stemidi_Windows_VST3.zip .)
+          (cd Stemidi-macOS-VST3-AU && zip -qry ../Stemidi_Mac_VST3_AU.zip .)
+          (cd Stemidi-Linux-VST3 && zip -qr ../Stemidi_Linux_VST3.zip .)
       - uses: softprops/action-gh-release@v2
         with:
           files: artifacts/*.zip
