@@ -413,8 +413,8 @@ juce::String AudioToMidiProcessor::renderStemWithInstrument (int stemIndex)
     juce::PluginDescription desc;
     if (auto* d = state->getFirstChildElement()) desc.loadFromXml (*d);
     juce::String err;
-    constexpr double sr = 44100.0;
-    constexpr int block = 512;
+    static constexpr double sr = 44100.0;
+    static constexpr int block = 512;
     auto inst = host.getFormatManager().createPluginInstance (desc, sr, block, err);
     if (inst == nullptr) return "Could not open " + desc.name + ": " + err;
     juce::MemoryBlock mb;

@@ -431,9 +431,9 @@ inline void classifyCymbals (std::vector<DrumHit>& hits, const StereoStem& s, do
         else
         {
             // density around the hit: rides are played in steady patterns
-            int near = 0;
-            for (auto& o : hits) if (std::abs (o.sample - a) < (int) (1.2 * sr)) ++near;
-            note = near >= 4 ? 51 : 49;
+            int nearby = 0;
+            for (auto& o : hits) if (std::abs (o.sample - a) < (int) (1.2 * sr)) ++nearby;
+            note = nearby >= 4 ? 51 : 49;
         }
         hits[h].note = note;
     }
