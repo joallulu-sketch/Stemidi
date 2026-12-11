@@ -1,16 +1,69 @@
 #include "StemSeparator.h"
 #include "Demucs.h"
+#include "StemDsp.h"
 
 namespace
 {
 constexpr const char* kModelBaseUrl = "https://huggingface.co/datasets/Retrobear/demucs.cpp/resolve/main/";
+constexpr const char* kDrumModelUrl = "https://github.com/joallulu-sketch/Stemidi/releases/download/models-v1/ggml-model-drumsep-v3-f16.bin";
 constexpr double kMaxSeconds = 20.0 * 60.0;
 
 int stemOrder (const juce::String& n)
 {
-    static const juce::StringArray order { "vocals", "drums", "bass", "guitar", "piano", "other" };
+    static const juce::StringArray order { "vocals", "drums", "kick", "snare", "toms", "cymbals", "bass", "guitar", "piano", "other" };
     const int i = order.indexOf (n);
     return i < 0 ? 99 : i;
+}
+using a2m::stems::StereoStem;
+
+bool writeWav (const juce::File& f, const std::vector<float>& l, const std::vector<float>& r, int len, int pad, double sr, int bits)
+{
+    f.getParentDirectory().createDirectory();
+    f.deleteFile();
+    auto os = f.createOutputStream();
+    if (os == nullptr) return false;
+    juce::WavAudioFormat wav;
+    std::unique_ptr<juce::AudioFormatWriter> w (wav.createWriterFor (os.get(), sr, 2, bits, {}, 0));
+    if (w == nullptr) return false;
+    os.release();
+    if (pad > 0)
+    {
+        juce::AudioBuffer<float> z (2, juce::jmin (pad, 65536));
+        z.clear();
+        for (int done = 0; done < pad; done += z.getNumSamples())
+            w->writeFromAudioSampleBuffer (z, 0, juce::jmin (z.getNumSamples(), pad - done));
+    }
+    const float* ch[] = { l.data(), r.data() };
+    return w->writeFromFloatArrays (ch, 2, len);
+}
+
+bool readWav (juce::AudioFormatManager& fm, const juce::File& f, StereoStem& out, int expectedLen)
+{
+    std::unique_ptr<juce::AudioFormatReader> rd (fm.createReaderFor (f));
+    if (rd == nullptr || (int) rd->lengthInSamples != expectedLen || rd->numChannels != 2) return false;
+    juce::AudioBuffer<float> b (2, expectedLen);
+    if (! rd->read (&b, 0, expectedLen, 0, true, true)) return false;
+    out.l.assign (b.getReadPointer (0), b.getReadPointer (0) + expectedLen);
+    out.r.assign (b.getReadPointer (1), b.getReadPointer (1) + expectedLen);
+    return true;
+}
+
+// Separation results are cached (32-bit float WAV) so tempo corrections and clean-up changes re-process in seconds.
+juce::File cacheFolder (const juce::File& input, const juce::String& model)
+{
+    const auto key = input.getFullPathName() + "|" + juce::String (input.getSize()) + "|"
+                     + juce::String (input.getLastModificationTime().toMilliseconds()) + "|" + model;
+    return juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("Stemidi").getChildFile ("StemCache")
+        .getChildFile (juce::String::toHexString (key.hashCode64()));
+}
+
+void pruneCache (const juce::File& keep)
+{
+    auto root = keep.getParentDirectory();
+    auto dirs = root.findChildFiles (juce::File::findDirectories, false);
+    std::sort (dirs.begin(), dirs.end(), [] (const juce::File& a, const juce::File& b) { return a.getLastModificationTime() > b.getLastModificationTime(); });
+    for (int i = 0; i < dirs.size(); ++i)
+        if (i >= 3 && dirs[i] != keep) dirs[i].deleteRecursively();
 }
 } // namespace
 
@@ -42,12 +95,21 @@ juce::File StemSeparator::getModelFolder()
 
 juce::String StemSeparator::getModelFileName (Model m)
 {
+    if (m == Model::DrumPieces) return "ggml-model-drumsep-v3-f16.bin";
     return m == Model::SixStems ? "ggml-model-htdemucs-6s-f16.bin" : "ggml-model-htdemucs-4s-f16.bin";
 }
 
-juce::URL StemSeparator::getModelUrl (Model m) { return juce::URL (juce::String (kModelBaseUrl) + getModelFileName (m)); }
+juce::URL StemSeparator::getModelUrl (Model m)
+{
+    if (m == Model::DrumPieces) return juce::URL (kDrumModelUrl);
+    return juce::URL (juce::String (kModelBaseUrl) + getModelFileName (m));
+}
 
-juce::int64 StemSeparator::getModelBytes (Model m) { return m == Model::SixStems ? 54855129 : 83994361; }
+juce::int64 StemSeparator::getModelBytes (Model m)
+{
+    if (m == Model::DrumPieces) return 167294211;
+    return m == Model::SixStems ? 54855129 : 83994361;
+}
 
 bool StemSeparator::isModelInstalled (Model m)
 {
@@ -57,13 +119,17 @@ bool StemSeparator::isModelInstalled (Model m)
 
 bool StemSeparator::isModelFileName (const juce::File& f)
 {
-    return f.getFileName() == getModelFileName (Model::FourStems) || f.getFileName() == getModelFileName (Model::SixStems);
+    for (auto m : { Model::FourStems, Model::SixStems, Model::DrumPieces })
+        if (f.getFileName() == getModelFileName (m)) return true;
+    return false;
 }
 
 juce::String StemSeparator::installModelFile (const juce::File& source)
 {
     if (! isModelFileName (source)) return "Not a supported model file: " + source.getFileName();
-    const auto m = source.getFileName() == getModelFileName (Model::SixStems) ? Model::SixStems : Model::FourStems;
+    auto m = Model::FourStems;
+    for (auto c : { Model::FourStems, Model::SixStems, Model::DrumPieces })
+        if (source.getFileName() == getModelFileName (c)) m = c;
     if (source.getSize() != getModelBytes (m)) return "The model file looks incomplete (wrong size): " + source.getFileName();
     getModelFolder().createDirectory();
     const auto dest = getModelFile (m);
@@ -111,11 +177,13 @@ void StemSeparator::setStage (const juce::String& s)
     stage = s;
 }
 
-void StemSeparator::setStems (std::vector<StemInfo> s, juce::File folder, double bpm, int num, int den)
+void StemSeparator::setStems (std::vector<StemInfo> s, juce::File folder, double bpm, int num, int den, TempoInfo t, Request last)
 {
     stems = std::move (s);
     outputFolder = folder;
     resultBpm = bpm; resultSigNum = num; resultSigDen = den;
+    tempoInfo = t;
+    lastRequest = last;
 }
 
 juce::String StemSeparator::downloadModel (Model m)
@@ -163,25 +231,29 @@ juce::String StemSeparator::downloadModel (Model m)
 
 void StemSeparator::run()
 {
+    using namespace a2m::stems;
     juce::String error;
     std::vector<StemInfo> result;
+    TempoInfo tempo;
     const auto r = req;
 
-    auto finish = [this, &error, &result, &r]
+    auto finish = [this, &error, &result, &r, &tempo]
     {
         if (r.deleteInputWhenDone) r.audioFile.deleteFile();
         auto aliveFlag = alive;
-        const auto msg = error.isEmpty() ? juce::String() : error;
-        juce::MessageManager::callAsync ([this, aliveFlag, msg, res = std::move (result), r]() mutable
+        const auto msg = error;
+        const auto t = tempo;
+        juce::MessageManager::callAsync ([this, aliveFlag, msg, res = std::move (result), r, t]() mutable
         {
             if (! *aliveFlag) return;
             if (msg.isEmpty())
             {
                 int notes = 0, used = 0;
-                for (auto& s : res) if (! s.silent) { notes += (int) s.notes.size(); ++used; }
-                setStems (std::move (res), r.outputFolder, r.bpm, r.sigNum, r.sigDen);
-                lastMessage = juce::String (used) + " stems separated, " + juce::String (notes) + " MIDI notes. Saved in "
-                              + r.outputFolder.getFullPathName();
+                for (auto& s : res) if (! s.silent && ! s.isDrumPiece()) { notes += (int) s.notes.size(); ++used; }
+                setStems (std::move (res), r.outputFolder, t.usedBpm, r.sigNum, r.sigDen, t, r);
+                lastMessage = juce::String (used) + " stems separated, " + juce::String (notes) + " MIDI notes";
+                if (t.detected) lastMessage << ", song tempo " << juce::String (t.songBpm, 1) << " BPM";
+                lastMessage << ". Saved in " << r.outputFolder.getFullPathName();
             }
             else lastMessage = msg == "cancelled" ? juce::String ("Stem separation cancelled.") : "Stem separation failed: " + msg;
             busy = false;
@@ -190,12 +262,17 @@ void StemSeparator::run()
             sendSynchronousChangeMessage();
         });
     };
+    auto cancelled = [&] { if (cancelFlag.load()) { error = "cancelled"; return true; } return false; };
 
-    // 1. model
-    if (! isModelInstalled (r.model))
+    // 1. models
+    for (auto m : { r.model, Model::DrumPieces })
     {
-        error = downloadModel (r.model);
-        if (error.isNotEmpty()) { finish(); return; }
+        if (m == Model::DrumPieces && ! r.splitDrums) continue;
+        if (! isModelInstalled (m))
+        {
+            error = downloadModel (m);
+            if (error.isNotEmpty()) { finish(); return; }
+        }
     }
 
     // 2. read + resample to 44.1 kHz stereo
@@ -221,90 +298,285 @@ void StemSeparator::run()
     const double sr = a2m::stems::kDemucsSampleRate;
     const double ratio = srcSr / sr;
     const int len = juce::jmax (1, (int) std::floor ((double) srcLen / ratio));
-    std::vector<float> left ((size_t) len), right ((size_t) len);
+    std::vector<float> mixL ((size_t) len), mixR ((size_t) len);
     if (std::abs (ratio - 1.0) < 1.0e-9)
     {
-        std::copy_n (src.getReadPointer (0), len, left.data());
-        std::copy_n (src.getReadPointer (1), len, right.data());
+        std::copy_n (src.getReadPointer (0), len, mixL.data());
+        std::copy_n (src.getReadPointer (1), len, mixR.data());
     }
     else
     {
-        juce::LagrangeInterpolator li, ri; // ~2 samples latency; source content above 20 kHz is irrelevant here
-        li.process (ratio, src.getReadPointer (0), left.data(), len);
-        ri.process (ratio, src.getReadPointer (1), right.data(), len);
+        juce::LagrangeInterpolator li, ri; // ~2 samples latency; content above 20 kHz is irrelevant here
+        li.process (ratio, src.getReadPointer (0), mixL.data(), len);
+        ri.process (ratio, src.getReadPointer (1), mixR.data(), len);
     }
     src.setSize (1, 1);
 
-    // 3. separate
-    setStage ("Separating stems (this can take a few minutes)...");
-    const int threads = juce::jlimit (1, 8, juce::SystemStats::getNumCpus() - 1);
-    a2m::stems::SeparationOutput out;
-    const auto err = a2m::stems::separate (getModelFile (r.model).getFullPathName().toStdString(),
-                                           left.data(), right.data(), len, threads, cancelFlag,
-                                           [this] (float p) { progress = p; }, out);
-    left = {}; right = {};
-    if (! err.empty()) { error = juce::String (err); finish(); return; }
-
-    // 4. write stems + convert to MIDI
-    r.outputFolder.createDirectory();
-    const double barLen = r.sigNum * 4.0 / juce::jmax (1, r.sigDen);
-    const double basePpq = std::floor (r.startPpq / barLen + 1.0e-9) * barLen;
-    std::vector<float> mono ((size_t) len);
-    juce::WavAudioFormat wav;
-
-    for (size_t s = 0; s < out.names.size(); ++s)
+    // 3. tempo
+    setStage ("Detecting the tempo...");
     {
-        if (cancelFlag.load()) { error = "cancelled"; finish(); return; }
+        std::vector<float> mono ((size_t) len);
+        for (int i = 0; i < len; ++i) mono[(size_t) i] = 0.5f * (mixL[(size_t) i] + mixR[(size_t) i]);
+        const auto t = a2m::detectTempo (mono.data(), len, sr, r.sigNum);
+        tempo.detected = t.valid;
+        tempo.songBpm = t.valid ? t.bpm : 0.0;
+        tempo.downbeatSec = t.valid ? t.downbeatSec : 0.0;
+        tempo.confidence = t.confidence;
+        if (r.tempoOverrideBpm > 0.0) { tempo.detected = true; tempo.songBpm = r.tempoOverrideBpm; }
+        if (r.downbeatOverrideSec >= 0.0) tempo.downbeatSec = r.downbeatOverrideSec;
+    }
+    tempo.songTempoUsed = r.useSongTempo && tempo.detected;
+    tempo.usedBpm = tempo.songTempoUsed ? tempo.songBpm : r.bpm;
+    const double beatSec = 60.0 / tempo.usedBpm;
+    const double barSec = beatSec * r.sigNum * 4.0 / juce::jmax (1, r.sigDen);
+    if (tempo.songTempoUsed && r.alignToGrid)
+    {
+        const double d = tempo.downbeatSec;
+        tempo.leadInSec = d < 0.005 ? 0.0 : std::ceil (d / barSec - 1.0e-9) * barSec - d;
+    }
+    const int padSamples = (int) std::lround (tempo.leadInSec * sr);
+    // project position of sample 0 of the (padded) stems
+    const double notesStartPpq = (tempo.songTempoUsed ? 0.0 : r.startPpq);
+    const double ppqPerSample = tempo.usedBpm / 60.0 / sr;
+    const double basePpq = std::floor (notesStartPpq / (barSec / beatSec) + 1.0e-9) * (barSec / beatSec);
+
+    // 4. separate (or load the cached result)
+    const auto cache = cacheFolder (r.audioFile, getModelFileName (r.model));
+    std::vector<std::string> names;
+    std::vector<StereoStem> stemsAudio;
+    {
+        const juce::StringArray four { "drums", "bass", "other", "vocals" }, six { "drums", "bass", "other", "vocals", "guitar", "piano" };
+        const auto& expect = r.model == Model::SixStems ? six : four;
+        bool loaded = cache.isDirectory();
+        if (loaded)
+        {
+            setStage ("Loading the separated stems from the cache...");
+            for (auto& n : expect)
+            {
+                StereoStem st;
+                if (! readWav (formats, cache.getChildFile (n + ".wav"), st, len)) { loaded = false; break; }
+                names.push_back (n.toStdString());
+                stemsAudio.push_back (std::move (st));
+            }
+        }
+        if (! loaded)
+        {
+            names.clear(); stemsAudio.clear();
+            setStage ("Separating stems (this can take a few minutes)...");
+            const int threads = threadsFor (r.cpuUse);
+            SeparationOutput out;
+            const auto err = separate (getModelFile (r.model).getFullPathName().toStdString(), mixL.data(), mixR.data(), len,
+                                       threads, cancelFlag, [this] (float p) { progress = p; }, out);
+            if (! err.empty()) { error = juce::String (err); finish(); return; }
+            cache.deleteRecursively();
+            cache.createDirectory();
+            for (size_t i = 0; i < out.names.size(); ++i)
+            {
+                names.push_back (out.names[i]);
+                stemsAudio.push_back ({ std::move (out.left[i]), std::move (out.right[i]) });
+                writeWav (cache.getChildFile (juce::String (out.names[i]) + ".wav"), stemsAudio.back().l, stemsAudio.back().r, len, 0, sr, 32);
+            }
+            pruneCache (cache);
+        }
+    }
+    if (cancelled()) { finish(); return; }
+
+    const int drumsIndex = (int) (std::find (names.begin(), names.end(), std::string ("drums")) - names.begin());
+    StereoStem rawDrums;
+    if (drumsIndex < (int) names.size() && r.splitDrums) rawDrums = stemsAudio[(size_t) drumsIndex];
+
+    // 5. clean-up: sharpened re-masking against the mix, then an activity gate per stem
+    if (r.cleanup > 0.0f)
+    {
+        setStage ("Removing spill between stems...");
+        progress = 0.0f;
+        suppressBleed (stemsAudio, len, r.cleanup, cancelFlag, [this] (float p) { progress = p; });
+        if (cancelled()) { finish(); return; }
+        for (auto& st : stemsAudio) activityGate (st, mixL.data(), mixR.data(), sr, r.cleanup);
+    }
+
+    // 6. drum pieces
+    std::vector<std::string> pieceNames;
+    std::vector<StereoStem> pieces;
+    if (! rawDrums.l.empty())
+    {
+        bool loaded = false;
+        const juce::StringArray pn { "kick", "snare", "cymbals", "toms" };
+        const auto dcache = cache.getChildFile ("drum-pieces");
+        if (dcache.isDirectory())
+        {
+            loaded = true;
+            for (auto& n : pn)
+            {
+                StereoStem st;
+                if (! readWav (formats, dcache.getChildFile (n + ".wav"), st, len)) { loaded = false; break; }
+                pieceNames.push_back (n.toStdString());
+                pieces.push_back (std::move (st));
+            }
+        }
+        if (! loaded)
+        {
+            pieceNames.clear(); pieces.clear();
+            setStage ("Splitting the drums into kick, snare, toms and cymbals...");
+            progress = 0.0f;
+            const int threads = threadsFor (r.cpuUse);
+            SeparationOutput out;
+            const auto err = separate (getModelFile (Model::DrumPieces).getFullPathName().toStdString(), rawDrums.l.data(), rawDrums.r.data(), len,
+                                       threads, cancelFlag, [this] (float p) { progress = p; }, out,
+                                       { "kick", "snare", "cymbals", "toms" });
+            if (! err.empty()) { error = juce::String (err); finish(); return; }
+            dcache.createDirectory();
+            for (size_t i = 0; i < out.names.size(); ++i)
+            {
+                pieceNames.push_back (out.names[i]);
+                pieces.push_back ({ std::move (out.left[i]), std::move (out.right[i]) });
+                writeWav (dcache.getChildFile (juce::String (out.names[i]) + ".wav"), pieces.back().l, pieces.back().r, len, 0, sr, 32);
+            }
+        }
+        rawDrums = {};
+        if (r.cleanup > 0.0f)
+        {
+            // e.g. snare ringing into the kick track, hi-hat bleeding into the snare
+            setStage ("Removing spill between drum pieces...");
+            suppressBleed (pieces, len, r.cleanup, cancelFlag, [this] (float p) { progress = p; });
+            if (cancelled()) { finish(); return; }
+        }
+    }
+
+    // 7. MIDI + per-stem processing, then write the files
+    r.outputFolder.createDirectory();
+    auto toNote = [&] (const DrumHit& h) -> CapturedNote
+    {
+        const double s = notesStartPpq + (double) (h.sample + padSamples) * ppqPerSample;
+        return { h.note, h.velocity, s, s + 0.1 };
+    };
+    std::vector<CapturedNote> drumNotesFromPieces;
+    std::vector<std::vector<DrumHit>> pieceHits (pieces.size());
+    const size_t total = stemsAudio.size() + pieces.size();
+    size_t step = 0;
+
+    // drum pieces first (their hits drive the gate, the rebuild and the drum MIDI)
+    std::vector<StemInfo> pieceInfos;
+    for (size_t i = 0; i < pieces.size(); ++i)
+    {
+        if (cancelled()) { finish(); return; }
         StemInfo info;
-        info.name = juce::String (out.names[s]);
+        info.name = juce::String (pieceNames[i]);
+        info.parent = "drums";
+        info.channel = 10;
+        info.modeLabel = "Drums";
+        setStage ("Converting " + info.displayName() + " to MIDI...");
+        progress = (float) step++ / (float) total;
+        auto& st = pieces[i];
+        const int note = info.name == "kick" ? 36 : info.name == "snare" ? 38 : info.name == "toms" ? 47 : 42;
+        const double gap = info.name == "cymbals" ? 0.06 : 0.05;
+        auto hits = detectHits (st, sr, r.baseSettings, note, gap);
+        if (info.name == "toms") classifyToms (hits, st, sr);
+        if (info.name == "cymbals") classifyCymbals (hits, st, sr);
+        if (r.cleanup > 0.0f && info.name != "cymbals")
+        {
+            std::vector<int> on;
+            for (auto& h : hits) on.push_back (h.sample);
+            hitGate (st, on, sr, info.name == "kick" ? 0.4 : info.name == "snare" ? 0.5 : 0.9, r.cleanup);
+        }
+        else if (r.cleanup > 0.0f) activityGate (st, mixL.data(), mixR.data(), sr, r.cleanup * 0.7f);
+        for (auto& h : hits) { info.notes.push_back (toNote (h)); drumNotesFromPieces.push_back (toNote (h)); }
+        pieceHits[i] = hits;
+        info.silent = hits.empty();
+        pieceInfos.push_back (std::move (info));
+    }
+    juce::File rebuiltDrums;
+    if (! pieces.empty() && r.rebuildDrums)
+    {
+        setStage ("Rebuilding the drums from their cleanest hits...");
+        StereoStem sum { std::vector<float> ((size_t) len, 0.0f), std::vector<float> ((size_t) len, 0.0f) };
+        for (size_t i = 0; i < pieces.size(); ++i)
+        {
+            if (pieceInfos[i].silent) continue;
+            std::vector<const StereoStem*> others;
+            for (size_t j = 0; j < pieces.size(); ++j) if (j != i) others.push_back (&pieces[j]);
+            const double maxLen = pieceInfos[i].name == "cymbals" ? 4.0 : pieceInfos[i].name == "toms" ? 1.5 : 0.9;
+            auto rb = rebuildFromHits (pieces[i], pieceHits[i], sr, others, maxLen);
+            for (int k = 0; k < len; ++k) { sum.l[(size_t) k] += rb.l[(size_t) k]; sum.r[(size_t) k] += rb.r[(size_t) k]; }
+            pieceInfos[i].rebuiltFile = r.outputFolder.getChildFile ("Rebuilt " + pieceInfos[i].displayName() + ".wav");
+            writeWav (pieceInfos[i].rebuiltFile, rb.l, rb.r, len, padSamples, sr, 24);
+        }
+        rebuiltDrums = r.outputFolder.getChildFile ("Rebuilt Drums.wav");
+        writeWav (rebuiltDrums, sum.l, sum.r, len, padSamples, sr, 24);
+    }
+
+    for (size_t i = 0; i < stemsAudio.size(); ++i)
+    {
+        if (cancelled()) { finish(); return; }
+        StemInfo info;
+        info.name = juce::String (names[i]);
         info.channel = info.name == "drums" ? 10 : 1;
         setStage ("Converting " + info.displayName() + " to MIDI...");
-        progress = (float) s / (float) out.names.size();
+        progress = (float) step++ / (float) total;
+        auto& st = stemsAudio[i];
 
+        std::vector<float> mono ((size_t) len);
         float peak = 0.0f;
         double energy = 0.0;
-        for (int i = 0; i < len; ++i)
+        for (int k = 0; k < len; ++k)
         {
-            const float lv = out.left[s][(size_t) i], rv = out.right[s][(size_t) i];
-            mono[(size_t) i] = 0.5f * (lv + rv);
+            const float lv = st.l[(size_t) k], rv = st.r[(size_t) k];
+            mono[(size_t) k] = 0.5f * (lv + rv);
             peak = juce::jmax (peak, std::abs (lv), std::abs (rv));
-            energy += (double) mono[(size_t) i] * mono[(size_t) i];
+            energy += (double) mono[(size_t) k] * mono[(size_t) k];
         }
         const double rmsDb = juce::Decibels::gainToDecibels (std::sqrt (energy / juce::jmax (1, len)), -120.0);
         info.silent = juce::Decibels::gainToDecibels (peak, -120.0f) < -40.0f || rmsDb < -65.0;
 
-        info.wavFile = r.outputFolder.getChildFile (info.displayName() + ".wav");
-        info.wavFile.deleteFile();
-        if (auto os = info.wavFile.createOutputStream())
-        {
-            std::unique_ptr<juce::AudioFormatWriter> w (wav.createWriterFor (os.get(), sr, 2, 24, {}, 0));
-            if (w != nullptr)
-            {
-                os.release();
-                const float* chans[] = { out.left[s].data(), out.right[s].data() };
-                w->writeFromFloatArrays (chans, 2, len);
-            }
-        }
-
         if (! info.silent)
         {
             const auto settings = settingsForStem (info.name, r.baseSettings, info.modeLabel);
-            info.notes = NoteTools::analyse (mono.data(), len, sr, settings, r.bpm, r.startPpq, r.transpose);
+            if (info.name == "drums" && ! pieces.empty()) info.notes = drumNotesFromPieces;
+            else info.notes = NoteTools::analyse (mono.data(), len, sr, settings, tempo.usedBpm, notesStartPpq + padSamples * ppqPerSample, r.transpose);
+            std::sort (info.notes.begin(), info.notes.end(), [] (const CapturedNote& a, const CapturedNote& b) { return a.startPpq < b.startPpq; });
+
+            if (info.name == "bass" && r.cleanup >= 0.4f && ! info.notes.empty())
+            {
+                setStage ("Cleaning the bass around its notes...");
+                std::vector<NoteSpan> spans;
+                for (auto& n : info.notes)
+                    spans.push_back ({ (n.startPpq - notesStartPpq) / ppqPerSample / sr - tempo.leadInSec,
+                                       (n.endPpq - notesStartPpq) / ppqPerSample / sr - tempo.leadInSec, n.note - r.transpose });
+                harmonicMask (st, spans, sr, r.cleanup, cancelFlag);
+            }
             info.midiFile = r.outputFolder.getChildFile (info.displayName() + ".mid");
             const std::vector<NoteTools::Track> tracks { { info.displayName(), info.channel, &info.notes } };
-            NoteTools::write (NoteTools::build (tracks, r.bpm, r.sigNum, r.sigDen, 0.0, basePpq), info.midiFile);
+            NoteTools::write (NoteTools::build (tracks, tempo.usedBpm, r.sigNum, r.sigDen, 0.0, basePpq), info.midiFile);
         }
-        out.left[s] = {}; out.right[s] = {};
+        info.wavFile = r.outputFolder.getChildFile (info.displayName() + ".wav");
+        writeWav (info.wavFile, st.l, st.r, len, padSamples, sr, 24);
+        if (info.name == "drums") info.rebuiltFile = rebuiltDrums;
+        st = {};
         result.push_back (std::move (info));
+
+        if (result.back().name == "drums")
+            for (size_t p = 0; p < pieceInfos.size(); ++p)
+            {
+                auto pi = pieceInfos[p];
+                pi.wavFile = r.outputFolder.getChildFile ("Drums - " + pi.displayName() + ".wav");
+                writeWav (pi.wavFile, pieces[p].l, pieces[p].r, len, padSamples, sr, 24);
+                if (! pi.silent)
+                {
+                    pi.midiFile = r.outputFolder.getChildFile ("Drums - " + pi.displayName() + ".mid");
+                    const std::vector<NoteTools::Track> tracks { { pi.displayName(), 10, &pi.notes } };
+                    NoteTools::write (NoteTools::build (tracks, tempo.usedBpm, r.sigNum, r.sigDen, 0.0, basePpq), pi.midiFile);
+                }
+                result.push_back (std::move (pi));
+            }
     }
 
     std::stable_sort (result.begin(), result.end(), [] (const StemInfo& a, const StemInfo& b) { return stemOrder (a.name) < stemOrder (b.name); });
 
     std::vector<NoteTools::Track> all;
     for (auto& s : result)
-        if (! s.silent) all.push_back ({ s.displayName(), s.channel, &s.notes });
+        if (! s.silent && ! s.isDrumPiece()) all.push_back ({ s.displayName(), s.channel, &s.notes });
     if (! all.empty())
-        NoteTools::write (NoteTools::build (all, r.bpm, r.sigNum, r.sigDen, 0.0, basePpq),
+        NoteTools::write (NoteTools::build (all, tempo.usedBpm, r.sigNum, r.sigDen, 0.0, basePpq),
                           r.outputFolder.getChildFile ("All stems.mid"));
     finish();
 }

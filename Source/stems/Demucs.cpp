@@ -1,17 +1,59 @@
 #include "Demucs.h"
 
+#ifdef _WIN32
+ #include <windows.h>
+#endif
 #include "../../ThirdParty/demucs/model.hpp"
 #include <algorithm>
+#include <cstdint>
+#include <cstdio>
 #include <exception>
 #include <memory>
 #include <mutex>
 #include <thread>
+
+#if defined (_WIN32)
+ #ifndef NOMINMAX
+  #define NOMINMAX
+ #endif
+ #include <windows.h>
+#elif defined (__APPLE__)
+ #include <pthread.h>
+ #include <sys/qos.h>
+#else
+ #include <sys/resource.h>
+#endif
+
+// Separation threads run below the audio and UI threads so Cubase never stutters while stems are made
+// (on Apple silicon this also keeps the work on the efficiency cores where possible).
+static void a2mLowerThreadPriority()
+{
+   #if defined (_WIN32)
+    SetThreadPriority (GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+   #elif defined (__APPLE__)
+    pthread_set_qos_class_self_np (QOS_CLASS_UTILITY, 0);
+   #else
+    setpriority (PRIO_PROCESS, 0, 10);
+   #endif
+}
 
 namespace a2m::stems
 {
 namespace
 {
 struct Cancelled {};
+
+FILE* openUtf8 (const std::string& path)
+{
+#ifdef _WIN32
+    const int n = MultiByteToWideChar (CP_UTF8, 0, path.c_str(), -1, nullptr, 0);
+    std::wstring w ((size_t) (n > 0 ? n : 0), L'\0');
+    if (n > 0) MultiByteToWideChar (CP_UTF8, 0, path.c_str(), -1, &w[0], n);
+    return _wfopen (w.c_str(), L"rb");
+#else
+    return std::fopen (path.c_str(), "rb");
+#endif
+}
 
 const char* stemName (bool fourSources, int i)
 {
@@ -26,20 +68,35 @@ std::string separate (const std::string& modelFile,
                       int numThreads,
                       const std::atomic<bool>& cancel,
                       const std::function<void (float)>& progress,
-                      SeparationOutput& out)
+                      SeparationOutput& out,
+                      const std::vector<std::string>& stemNames)
 {
     out = {};
     if (numSamples < kDemucsSampleRate / 2) return "The audio is too short to separate (needs at least half a second).";
 
-    auto model = std::make_unique<demucscpp::demucs_model>();
+    // Which architecture? demucs.cpp files start with a magic: dmc4 / dmc6 (v4), dmc3 (v3 / HDemucs).
+    uint32_t magic = 0;
+    if (FILE* f = openUtf8 (modelFile)) { (void) std::fread (&magic, sizeof (magic), 1, f); std::fclose (f); }
+    const bool isV3 = magic == 0x646d6333;
+
+    std::unique_ptr<demucscpp::demucs_model> model;
+    std::unique_ptr<demucscpp_v3::demucs_v3_model> modelV3;
     try
     {
-        if (! demucscpp::load_demucs_model (modelFile, model.get()))
-            return "Could not load the separation model file: " + modelFile;
+        bool ok;
+        if (isV3) { modelV3 = std::make_unique<demucscpp_v3::demucs_v3_model>(); ok = demucscpp_v3::load_demucs_v3_model (modelFile, modelV3.get()); }
+        else      { model = std::make_unique<demucscpp::demucs_model>(); ok = demucscpp::load_demucs_model (modelFile, model.get()); }
+        if (! ok) return "Could not load the separation model file: " + modelFile;
     }
     catch (const std::exception& e) { return std::string ("Could not load the separation model: ") + e.what(); }
 
-    const int nSources = model->is_4sources ? 4 : 6;
+    const bool four = isV3 || model->is_4sources;
+    const int nSources = four ? 4 : 6;
+    auto infer = [&] (const Eigen::MatrixXf& audio, demucscpp::ProgressCallback cb)
+    {
+        return isV3 ? demucscpp_v3::demucs_v3_inference (*modelV3, audio, cb)
+                    : demucscpp::demucs_inference (*model, audio, cb);
+    };
 
     // Split into overlapping parts so several cores can work at once. Each part
     // is at least ~20 s; parts are blended with a linear crossfade over 2*overlap.
@@ -85,7 +142,7 @@ std::string separate (const std::string& modelFile,
                 p.progress = std::clamp (f, 0.0f, 1.0f);
                 report();
             };
-            p.result = demucscpp::demucs_inference (*model, audio, cb);
+            p.result = infer (audio, cb);
             std::lock_guard<std::mutex> lk (progressLock);
             p.progress = 1.0f;
             report();
@@ -95,11 +152,11 @@ std::string separate (const std::string& modelFile,
         catch (...) { p.error = "unknown error during separation"; }
     };
 
-    if (parts == 1) runPart (work[0]);
+    if (parts == 1) { a2mLowerThreadPriority(); runPart (work[0]); }
     else
     {
         std::vector<std::thread> threads;
-        for (auto& p : work) threads.emplace_back ([&runPart, &p] { runPart (p); });
+        for (auto& p : work) threads.emplace_back ([&runPart, &p] { a2mLowerThreadPriority(); runPart (p); });
         for (auto& t : threads) t.join();
     }
 
@@ -110,7 +167,8 @@ std::string separate (const std::string& modelFile,
     out.names.clear();
     out.left.assign ((size_t) nSources, std::vector<float> ((size_t) numSamples, 0.0f));
     out.right.assign ((size_t) nSources, std::vector<float> ((size_t) numSamples, 0.0f));
-    for (int s = 0; s < nSources; ++s) out.names.push_back (stemName (model->is_4sources, s));
+    for (int s = 0; s < nSources; ++s)
+        out.names.push_back ((int) stemNames.size() == nSources ? stemNames[(size_t) s] : std::string (stemName (four, s)));
 
     for (int i = 0; i < parts; ++i)
     {

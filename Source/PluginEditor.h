@@ -117,6 +117,7 @@ private:
     std::unique_ptr<juce::DocumentWindow> scannerWindow;
     std::unique_ptr<juce::FileChooser> chooser;
     size_t lastNoteCount = (size_t) -1;
+    juce::String lastHeader;
     juce::Rectangle<int> detectArea, instArea, capArea;
     bool fileHover = false;
 

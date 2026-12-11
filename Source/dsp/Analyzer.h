@@ -64,13 +64,17 @@ public:
 
         // YIN via FFT correlation
         yinFft.setSize (2 * monoW);
+        yinFftSmall.setSize (monoW);
         yinA.assign ((size_t) (2 * monoW), {});
         yinB.assign ((size_t) (2 * monoW), {});
         yinD.assign ((size_t) monoW / 2 + 2, 0.0f);
         prefix.assign ((size_t) monoW + 1, 0.0);
 
         // poly spectrum (2x zero padding)
-        polyFft.setSize (2 * polyW);
+        polyFft.setSize (polyW); // real input of 2*polyW samples via a half-size complex FFT
+        polyTw.resize ((size_t) polyW);
+        for (int k = 0; k < polyW; ++k)
+            polyTw[(size_t) k] = { (float) std::cos (-M_PI * k / polyW), (float) std::sin (-M_PI * k / polyW) };
         polyBuf.assign ((size_t) (2 * polyW), {});
         spec.assign ((size_t) polyW, 0.0f);
         hannPoly = makeHann (polyW);
@@ -180,6 +184,13 @@ private:
         lastOnsetAny = -1000000;
     }
 
+    bool anyActive() const noexcept
+    {
+        for (bool a : active) if (a) return true;
+        return false;
+    }
+    int64_t idleFrames = 0;
+
     void copyLast (int W)
     {
         int start = (ringPos - W + polyW) % polyW;
@@ -261,6 +272,20 @@ private:
 
     void processFrame (std::vector<NoteEvent>& out)
     {
+        // Idle fast path: nothing is sounding and the whole analysis window is below the gate, so the
+        // FFT / pitch work cannot find anything. This keeps the plug-in near 0% CPU on silent passages.
+        if (monoNote < 0 && ! anyActive())
+        {
+            const int blocks = std::min ((int) envLen, polyW / subBlock + 2);
+            float peak = -120.0f;
+            for (int b = 1; b <= blocks; ++b)
+            {
+                const int64_t idx = (int64_t) envWrite - b;
+                if (idx < 0) break;
+                peak = std::max (peak, env[(size_t) (idx % (int64_t) envLen)]);
+            }
+            if (peak < settings.thresholdDb - 6.0f) { ++idleFrames; return; }
+        }
         switch (settings.mode)
         {
             case Mode::Mono:  processMono (out); break;
@@ -274,16 +299,31 @@ private:
     float yin (const float* x, int W, float minF, float maxF, float thr, float& confidence)
     {
         const int N = W / 2;
-        const int M = yinFft.getSize();
-        for (int i = 0; i < M; ++i)
+        // smallest transform that still gives a linear (non-wrapping) correlation for lags < N
+        const auto& fft = (W + N <= yinFftSmall.getSize()) ? yinFftSmall : yinFft;
+        const int M = fft.getSize();
+        // Both real signals in one complex FFT: z = a + i*b, then A = (Z[k] + conj Z[-k]) / 2,
+        // B = (Z[k] - conj Z[-k]) / 2i. conj(A)*B is Hermitian, so the inverse is real.
+        for (int i = 0; i < M; ++i) yinA[(size_t) i] = { i < N ? x[i] : 0.0f, i < W ? x[i] : 0.0f };
+        fft.perform (yinA.data(), false);
+        for (int k = 0; k <= M / 2; ++k)
         {
-            yinA[(size_t) i] = { i < N ? x[i] : 0.0f, 0.0f };
-            yinB[(size_t) i] = { i < W ? x[i] : 0.0f, 0.0f };
+            const int km = (M - k) & (M - 1);
+            const auto zk = yinA[(size_t) k], zm = yinA[(size_t) km];
+            auto prod = [] (std::complex<float> z, std::complex<float> zc)
+            {
+                // A = (z + conj zc)/2, B = (z - conj zc)/(2i); returns conj(A)*B
+                const float ar = 0.5f * (z.real() + zc.real()), ai = 0.5f * (z.imag() - zc.imag());
+                const float br = 0.5f * (z.imag() + zc.imag()), bi = -0.5f * (z.real() - zc.real());
+                return std::complex<float> (ar * br + ai * bi, ar * bi - ai * br);
+            };
+            const auto pk = prod (zk, zm);
+            const auto pm = prod (zm, zk);
+            yinB[(size_t) k] = pk;
+            yinB[(size_t) km] = pm;
         }
-        yinFft.perform (yinA.data(), false);
-        yinFft.perform (yinB.data(), false);
-        for (int i = 0; i < M; ++i) yinA[(size_t) i] = std::conj (yinA[(size_t) i]) * yinB[(size_t) i];
-        yinFft.perform (yinA.data(), true);
+        fft.perform (yinB.data(), true);
+        std::swap (yinA, yinB);
 
         prefix[0] = 0.0;
         for (int i = 0; i < W; ++i) prefix[(size_t) i + 1] = prefix[(size_t) i] + (double) x[i] * x[i];
@@ -505,11 +545,25 @@ private:
 
         if (lvl > settings.thresholdDb)
         {
-            const int M = polyFft.getSize();
-            for (int i = 0; i < M; ++i)
-                polyBuf[(size_t) i] = { i < W ? frame[(size_t) i] * hannPoly[(size_t) i] : 0.0f, 0.0f };
+            // 2x zero-padded real FFT of length M, computed as a complex FFT of length M/2
+            const int M = 2 * polyFft.getSize(), H = M / 2;
+            for (int i = 0; i < H; ++i)
+            {
+                const int a = 2 * i, b = 2 * i + 1;
+                polyBuf[(size_t) i] = { a < W ? frame[(size_t) a] * hannPoly[(size_t) a] : 0.0f,
+                                        b < W ? frame[(size_t) b] * hannPoly[(size_t) b] : 0.0f };
+            }
             polyFft.perform (polyBuf.data(), false);
-            for (int k = 0; k < M / 2; ++k) spec[(size_t) k] = std::pow (std::abs (polyBuf[(size_t) k]), 0.6f);
+            for (int k = 0; k < H; ++k)
+            {
+                const auto z = polyBuf[(size_t) k], zc = polyBuf[(size_t) ((H - k) & (H - 1))];
+                const float er = 0.5f * (z.real() + zc.real()), ei = 0.5f * (z.imag() - zc.imag());
+                const float orr = 0.5f * (z.imag() + zc.imag()), oi = -0.5f * (z.real() - zc.real());
+                const auto w = polyTw[(size_t) k];
+                const float xr = er + (orr * w.real() - oi * w.imag());
+                const float xi = ei + (orr * w.imag() + oi * w.real());
+                spec[(size_t) k] = std::pow (xr * xr + xi * xi, 0.3f);
+            }
             const float binHz = (float) sr / M;
 
             const int lo = std::max (settings.lowNote, 24), hi = std::min (settings.highNote, 108);
@@ -695,7 +749,8 @@ private:
     std::array<float, 4> levelHist {};
 
     // poly
-    FFT polyFft;
+    FFT polyFft, yinFftSmall;
+    std::vector<std::complex<float>> polyTw;
     std::vector<std::complex<float>> polyBuf;
     std::vector<float> spec, hannPoly;
     std::array<int, 128> polyCount {}, polyAbsent {};

@@ -16,6 +16,7 @@ struct SeparationOutput
     std::vector<std::vector<float>> left, right; // one entry per stem, numSamples each
 };
 
+// Supports Demucs v4 (4/6 sources) and Demucs v3 / HDemucs models such as DrumSep (magic 'dmc3').
 // Splits the song into `numThreads` overlapping parts processed in parallel.
 // `progress` receives 0..1. Returns an empty string on success, otherwise an error;
 // returns "cancelled" when `cancel` becomes true.
@@ -24,5 +25,7 @@ std::string separate (const std::string& modelFile,
                       int numThreads,
                       const std::atomic<bool>& cancel,
                       const std::function<void (float)>& progress,
-                      SeparationOutput& out);
+                      SeparationOutput& out,
+                      const std::vector<std::string>& stemNames = {}); // overrides the model's default names
+
 } // namespace a2m::stems

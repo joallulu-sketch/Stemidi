@@ -7,7 +7,7 @@ const juce::Colour kText (0xffe6e8ec), kDim (0xff9aa1ad), kEdge (0xff2c313b), kB
 juce::Colour stemColour (const juce::String& n)
 {
     if (n == "vocals") return juce::Colour (0xffe86fa0);
-    if (n == "drums")  return juce::Colour (0xffe5484d);
+    if (n == "drums" || n == "kick" || n == "snare" || n == "toms" || n == "cymbals") return juce::Colour (0xffe5484d);
     if (n == "bass")   return juce::Colour (0xff8e7cf0);
     if (n == "guitar") return juce::Colour (0xfff2a33a);
     if (n == "piano")  return juce::Colour (0xff4fb3e8);
@@ -48,9 +48,22 @@ void FileDragChip::mouseDrag (const juce::MouseEvent& e)
 //==============================================================================
 StemPanel::Row::Row (StemPanel& o, int i)
     : owner (o), index (i),
-      midiChip ("MIDI", kAccent), audioChip ("Audio", juce::Colour (0xfff2a33a))
+      midiChip ("MIDI", kAccent), audioChip ("Audio", juce::Colour (0xfff2a33a)), rebuiltChip ("Rebuilt", juce::Colour (0xff8e7cf0))
 {
     const auto& st = owner.proc.stems.getStems()[(size_t) index];
+    rebuiltChip.setEnabled (st.rebuiltFile.existsAsFile());
+    rebuiltChip.setTooltip (st.rebuiltFile.existsAsFile() ? "Drag the rebuilt, spill-free audio (" + st.rebuiltFile.getFileName() + ") onto an audio track"
+                                                         : "Use Rebuild... to play this part through an instrument");
+    rebuiltChip.getFiles = [this]
+    {
+        if (index >= (int) owner.proc.stems.getStems().size()) return juce::StringArray();
+        const auto& s = owner.proc.stems.getStems()[(size_t) index];
+        return s.rebuiltFile.existsAsFile() ? juce::StringArray { s.rebuiltFile.getFullPathName() } : juce::StringArray();
+    };
+    rebuildButton.setEnabled (! st.notes.empty());
+    rebuildButton.onClick = [this] { owner.showRebuildMenu (index, rebuildButton); };
+    addAndMakeVisible (rebuiltChip);
+    addAndMakeVisible (rebuildButton);
     midiChip.setEnabled (! st.silent && ! st.notes.empty());
     audioChip.setEnabled (st.wavFile.existsAsFile());
     viewButton.setEnabled (! st.notes.empty());
@@ -87,27 +100,31 @@ void StemPanel::Row::paint (juce::Graphics& g)
     g.setColour (st.silent ? kEdge : c);
     g.fillRoundedRectangle (b.removeFromLeft (5.0f), 2.5f);
 
-    auto text = getLocalBounds().reduced (14, 6).withTrimmedRight (210);
+    auto text = getLocalBounds().reduced (14, 6).withTrimmedRight (300);
     g.setColour (st.silent ? kDim : kText);
     g.setFont (juce::FontOptions (14.0f, juce::Font::bold));
-    g.drawText (st.displayName(), text.removeFromTop (text.getHeight() / 2), juce::Justification::bottomLeft);
+    g.drawText (st.isDrumPiece() ? "Drums: " + st.displayName() : st.displayName(), text.removeFromTop (text.getHeight() / 2), juce::Justification::bottomLeft);
     g.setColour (kDim);
     g.setFont (juce::FontOptions (12.0f));
     juce::String info;
     if (st.silent) info = "silent - no MIDI";
-    else info << (int) st.notes.size() << " notes  |  " << st.modeLabel << "  |  ch " << st.channel;
-    g.drawText (info, text, juce::Justification::topLeft);
+    else info << (int) st.notes.size() << (st.isDrumPiece() || st.name == "drums" ? " hits | " : " notes | ") << st.modeLabel << " | ch " << st.channel;
+    g.drawFittedText (info, text, juce::Justification::topLeft, 1, 0.9f);
 }
 
 void StemPanel::Row::resized()
 {
     auto r = getLocalBounds().reduced (8, 0);
     r = r.withSizeKeepingCentre (r.getWidth(), juce::jmin (26, r.getHeight() - 8));
-    viewButton.setBounds (r.removeFromRight (54));
-    r.removeFromRight (6);
-    audioChip.setBounds (r.removeFromRight (66));
-    r.removeFromRight (6);
-    midiChip.setBounds (r.removeFromRight (66));
+    rebuildButton.setBounds (r.removeFromRight (72));
+    r.removeFromRight (4);
+    viewButton.setBounds (r.removeFromRight (46));
+    r.removeFromRight (4);
+    rebuiltChip.setBounds (r.removeFromRight (62));
+    r.removeFromRight (4);
+    audioChip.setBounds (r.removeFromRight (54));
+    r.removeFromRight (4);
+    midiChip.setBounds (r.removeFromRight (50));
 }
 
 //==============================================================================
@@ -133,6 +150,13 @@ StemPanel::StemPanel (AudioToMidiProcessor& p) : proc (p)
     modelBox.setSelectedId (1, juce::dontSendNotification);
     modelBox.onChange = [this] { timerCallback(); };
     addAndMakeVisible (modelBox);
+
+    cpuBox.addItemList ({ "CPU: Light", "CPU: Balanced", "CPU: Fastest" }, 1);
+    cpuBox.setSelectedId (proc.stemOptions.cpuUse + 1, juce::dontSendNotification);
+    cpuBox.setTooltip ("How many processor cores separation may use. Light keeps Cubase fully responsive while it works; "
+                       "Fastest finishes sooner. Separation always runs at low priority.");
+    cpuBox.onChange = [this] { proc.stemOptions.cpuUse = cpuBox.getSelectedId() - 1; };
+    addAndMakeVisible (cpuBox);
 
     recordAudio.setColour (juce::ToggleButton::tickColourId, juce::Colour (0xffe5484d));
     recordAudio.setToggleState (proc.isRecordingAudioForStems(), juce::dontSendNotification);
@@ -169,10 +193,70 @@ StemPanel::StemPanel (AudioToMidiProcessor& p) : proc (p)
     addAndMakeVisible (allMidiChip);
     addAndMakeVisible (allAudioChip);
 
+    const auto& o = proc.stemOptions;
+    splitDrums.setToggleState (o.splitDrums, juce::dontSendNotification);
+    rebuildDrums.setToggleState (o.rebuildDrums, juce::dontSendNotification);
+    songTempo.setToggleState (o.useSongTempo, juce::dontSendNotification);
+    alignBars.setToggleState (o.alignToGrid, juce::dontSendNotification);
+    splitDrums.setTooltip ("Also split the drums into kick, snare, toms and cymbals (each with its own audio and MIDI). Downloads a 167 MB model once.");
+    rebuildDrums.setTooltip ("Re-trigger the cleanest real hit of each drum, so the rebuilt drums have no spill from other instruments");
+    songTempo.setTooltip ("Detect the song's tempo and write the MIDI in it. Off: use the Cubase project tempo.");
+    alignBars.setTooltip ("Add a short lead-in so the song's first downbeat lands exactly on a bar line in Cubase");
+    for (auto* t : { &splitDrums, &rebuildDrums, &songTempo, &alignBars })
+    {
+        t->setColour (juce::ToggleButton::tickColourId, kAccent);
+        t->onClick = [this]
+        {
+            proc.stemOptions.splitDrums = splitDrums.getToggleState();
+            proc.stemOptions.rebuildDrums = rebuildDrums.getToggleState();
+            proc.stemOptions.useSongTempo = songTempo.getToggleState();
+            proc.stemOptions.alignToGrid = alignBars.getToggleState();
+        };
+        addAndMakeVisible (*t);
+    }
+    cleanupLabel.setColour (juce::Label::textColourId, kText);
+    cleanupLabel.setFont (juce::FontOptions (13.0f));
+    addAndMakeVisible (cleanupLabel);
+    cleanupSlider.setRange (0.0, 100.0, 1.0);
+    cleanupSlider.setTextValueSuffix ("%");
+    cleanupSlider.setTextBoxStyle (juce::Slider::TextBoxRight, false, 46, 20);
+    cleanupSlider.setValue (o.cleanup * 100.0, juce::dontSendNotification);
+    cleanupSlider.setColour (juce::Slider::trackColourId, kAccent);
+    cleanupSlider.setTooltip ("How hard to remove sound that leaks in from other instruments. Higher = cleaner but thinner.");
+    cleanupSlider.onValueChange = [this] { proc.stemOptions.cleanup = (float) (cleanupSlider.getValue() / 100.0); };
+    addAndMakeVisible (cleanupSlider);
+
+    tempoLabel.setColour (juce::Label::textColourId, kText);
+    tempoLabel.setFont (juce::FontOptions (13.0f));
+    addAndMakeVisible (tempoLabel);
+    renderLabel.setColour (juce::Label::textColourId, juce::Colour (0xff8e7cf0));
+    renderLabel.setFont (juce::FontOptions (12.0f));
+    addAndMakeVisible (renderLabel);
+    halfButton.setTooltip ("Half the tempo");
+    doubleButton.setTooltip ("Double the tempo");
+    beatEarlier.setTooltip ("Bar 1 starts one beat earlier");
+    beatLater.setTooltip ("Bar 1 starts one beat later");
+    reprocessButton.setTooltip ("Apply the options above again without separating from scratch (takes seconds)");
+    halfButton.onClick = [this] { const auto& t = proc.stems.getTempo(); reprocess (t.usedBpm / 2.0, t.downbeatSec); };
+    doubleButton.onClick = [this] { const auto& t = proc.stems.getTempo(); reprocess (t.usedBpm * 2.0, t.downbeatSec); };
+    beatEarlier.onClick = [this] { const auto& t = proc.stems.getTempo(); reprocess (t.usedBpm, juce::jmax (0.0, t.downbeatSec - 60.0 / t.usedBpm)); };
+    beatLater.onClick = [this] { const auto& t = proc.stems.getTempo(); reprocess (t.usedBpm, t.downbeatSec + 60.0 / t.usedBpm); };
+    reprocessButton.onClick = [this]
+    {
+        const auto& t = proc.stems.getTempo();
+        if (t.songTempoUsed && songTempo.getToggleState()) reprocess (t.usedBpm, t.downbeatSec); // keep any tempo fixes
+        else reprocess (0.0, -1.0);
+    };
+    for (auto* b : { &halfButton, &doubleButton, &beatEarlier, &beatLater, &reprocessButton }) addAndMakeVisible (*b);
+
+    viewport.setViewedComponent (&rowHolder, false);
+    viewport.setScrollBarsShown (true, false);
+    addAndMakeVisible (viewport);
+
     proc.stems.addChangeListener (this);
     rebuildRows();
     timerCallback();
-    startTimerHz (10);
+    startTimerHz (8);
 }
 
 StemPanel::~StemPanel()
@@ -243,7 +327,7 @@ void StemPanel::rebuildRows()
     for (int i = 0; i < (int) proc.stems.getStems().size(); ++i)
     {
         rows.push_back (std::make_unique<Row> (*this, i));
-        addAndMakeVisible (*rows.back());
+        rowHolder.addAndMakeVisible (*rows.back());
     }
     bool anyMidi = false, anyAudio = false;
     for (const auto& s : proc.stems.getStems())
@@ -264,6 +348,7 @@ void StemPanel::timerCallback()
     separateFileButton.setEnabled (! busy);
     separateRecButton.setEnabled (! busy && proc.getRecordedAudioSeconds() >= 1.0);
     modelBox.setEnabled (! busy);
+    cpuBox.setEnabled (! busy);
     cancelButton.setEnabled (busy);
     if (progressBar.isVisible() != busy) { progressBar.setVisible (busy); resized(); }
     progressValue = busy ? (double) proc.stems.getProgress() : 0.0;
@@ -272,12 +357,23 @@ void StemPanel::timerCallback()
     else
     {
         const auto m = selectedModel();
-        stageLabel.setText (StemSeparator::isModelInstalled (m)
-                                ? juce::String ("Separation model installed.")
-                                : "The separation model (" + juce::String ((double) StemSeparator::getModelBytes (m) / 1.0e6, 0)
-                                      + " MB) downloads the first time you separate.",
-                            juce::dontSendNotification);
+        auto mb = [] (StemSeparator::Model x) { return juce::String ((int) std::lround ((double) StemSeparator::getModelBytes (x) / 1.0e6)) + " MB"; };
+        juce::String t = StemSeparator::isModelInstalled (m) ? juce::String ("Separation model installed.")
+                                                              : "The separation model (" + mb (m) + ") downloads the first time you separate.";
+        if (splitDrums.getToggleState() && ! StemSeparator::isModelInstalled (StemSeparator::Model::DrumPieces))
+            t << " The drum-split model (" << mb (StemSeparator::Model::DrumPieces) << ") too.";
+        stageLabel.setText (t, juce::dontSendNotification);
     }
+
+    const bool rendering = proc.isRendering();
+    const bool canRe = ! busy && proc.stems.hasLastRequest() && ! proc.stems.getStems().empty();
+    const bool tempoFix = canRe && proc.stems.getTempo().songTempoUsed;
+    reprocessButton.setEnabled (canRe);
+    for (auto* b : { &halfButton, &doubleButton, &beatEarlier, &beatLater }) b->setEnabled (tempoFix);
+    tempoLabel.setText (tempoText(), juce::dontSendNotification);
+    renderLabel.setText (proc.getRenderStatus(), juce::dontSendNotification);
+    if (lastRendering && ! rendering && proc.getRenderStatus().isNotEmpty()) status (proc.getRenderStatus());
+    lastRendering = rendering;
 
     const double secs = proc.getRecordedAudioSeconds();
     recordAudio.setToggleState (proc.isRecordingAudioForStems(), juce::dontSendNotification);
@@ -291,10 +387,12 @@ void StemPanel::paint (juce::Graphics& g)
     g.fillRoundedRectangle (listArea.toFloat(), 6.0f);
     g.setColour (kDim);
     g.setFont (juce::FontOptions (13.0f));
-    g.drawFittedText ("Split a song into vocals, drums, bass and other (or 6 stems with guitar and piano).\n"
-                      "Every stem is saved as a WAV file and converted to its own MIDI track.\n"
+    g.drawFittedText ("Split a song into vocals, drums, bass and other (or 6 stems with guitar and piano),\n"
+                      "with the drums split again into kick, snare, toms and cymbals.\n"
+                      "Spill from other instruments is cleaned out, the song's tempo is detected,\n"
+                      "and every stem is saved as a WAV file plus its own MIDI track.\n"
                       "Drop an audio file here, or record this track while Cubase plays.",
-                      listArea.reduced (12), juce::Justification::centred, 4);
+                      listArea.reduced (12), juce::Justification::centred, 6);
 }
 
 void StemPanel::resized()
@@ -303,9 +401,29 @@ void StemPanel::resized()
     auto row = a.removeFromTop (28);
     separateFileButton.setBounds (row.removeFromLeft (170)); row.removeFromLeft (6);
     separateRecButton.setBounds (row.removeFromLeft (190)); row.removeFromLeft (6);
-    modelBox.setBounds (row.removeFromLeft (330)); row.removeFromLeft (6);
+    modelBox.setBounds (row.removeFromLeft (270)); row.removeFromLeft (6);
+    cpuBox.setBounds (row.removeFromLeft (128)); row.removeFromLeft (6);
     cancelButton.setBounds (row.removeFromLeft (70)); row.removeFromLeft (6);
     folderButton.setBounds (row);
+    a.removeFromTop (6);
+
+    auto opt = a.removeFromTop (24);
+    splitDrums.setBounds (opt.removeFromLeft (110));
+    rebuildDrums.setBounds (opt.removeFromLeft (240));
+    cleanupLabel.setBounds (opt.removeFromLeft (96));
+    cleanupSlider.setBounds (opt.removeFromLeft (170));
+    opt.removeFromLeft (10);
+    songTempo.setBounds (opt.removeFromLeft (130));
+    alignBars.setBounds (opt);
+    a.removeFromTop (6);
+
+    auto tr = a.removeFromTop (26);
+    reprocessButton.setBounds (tr.removeFromRight (100)); tr.removeFromRight (6);
+    beatLater.setBounds (tr.removeFromRight (62)); tr.removeFromRight (4);
+    beatEarlier.setBounds (tr.removeFromRight (62)); tr.removeFromRight (4);
+    doubleButton.setBounds (tr.removeFromRight (36)); tr.removeFromRight (4);
+    halfButton.setBounds (tr.removeFromRight (36)); tr.removeFromRight (8);
+    tempoLabel.setBounds (tr);
     a.removeFromTop (6);
 
     auto row2 = a.removeFromTop (24);
@@ -317,18 +435,89 @@ void StemPanel::resized()
 
     auto row3 = a.removeFromTop (20);
     if (progressBar.isVisible()) { progressBar.setBounds (row3.removeFromLeft (240).reduced (0, 2)); row3.removeFromLeft (8); }
+    renderLabel.setBounds (row3.removeFromRight (juce::jmin (420, row3.getWidth() / 2)));
     stageLabel.setBounds (row3);
     a.removeFromTop (6);
 
     listArea = a;
-    if (rows.empty()) return;
-    const int cols = 2;
+    viewport.setBounds (a);
+    viewport.setVisible (! rows.empty());
+    layoutRows();
+}
+
+void StemPanel::layoutRows()
+{
+    if (rows.empty()) { rowHolder.setSize (1, 1); return; }
+    const int cols = 2, rowH = 40, gap = 4;
     const int perCol = ((int) rows.size() + cols - 1) / cols;
-    const int colW = (a.getWidth() - 8) / cols;
-    const int rowH = juce::jmin (52, (a.getHeight() - (perCol - 1) * 4) / juce::jmax (1, perCol));
+    const int totalH = perCol * rowH + (perCol - 1) * gap;
+    const int w = viewport.getWidth() - (totalH > viewport.getHeight() ? viewport.getScrollBarThickness() + 2 : 0);
+    const int colW = (w - 8) / cols;
+    rowHolder.setSize (w, totalH);
     for (int i = 0; i < (int) rows.size(); ++i)
     {
         const int c = i / perCol, r = i % perCol;
-        rows[(size_t) i]->setBounds (a.getX() + c * (colW + 8), a.getY() + r * (rowH + 4), colW, rowH);
+        rows[(size_t) i]->setBounds (c * (colW + 8), r * (rowH + gap), colW, rowH);
     }
+}
+
+juce::String StemPanel::tempoText() const
+{
+    const auto& t = proc.stems.getTempo();
+    if (proc.stems.getStems().empty())
+        return songTempo.getToggleState() ? "Tempo: detected from the song" : "Tempo: Cubase project tempo";
+    juce::String s;
+    s << "Tempo " << juce::String (t.usedBpm, 1) << " BPM, " << proc.stems.getSigNum() << "/" << proc.stems.getSigDen();
+    if (t.songTempoUsed) s << " (song)";
+    else if (t.detected) s << " (project; song is about " << juce::String (t.songBpm, 1) << ")";
+    else s << " (project)";
+    if (t.leadInSec > 0.0005) s << " | " << juce::String (t.leadInSec, 2) << " s lead-in puts the first downbeat on bar 2";
+    else if (t.songTempoUsed) s << " | first downbeat at " << juce::String (t.downbeatSec, 2) << " s";
+    return s;
+}
+
+void StemPanel::reprocess (double bpm, double downbeat)
+{
+    const auto err = proc.reprocessStems (bpm, downbeat);
+    status (err.isEmpty() ? juce::String ("Re-processing (the separation is reused, so this is quick)...") : err);
+    timerCallback();
+}
+
+void StemPanel::showRebuildMenu (int index, juce::Component& target)
+{
+    if (index >= (int) proc.stems.getStems().size()) return;
+    const auto st = proc.stems.getStems()[(size_t) index];
+    const bool drums = st.isDrumPiece() || st.name == "drums";
+    const bool hasInst = proc.host.hasInstrument();
+    juce::PopupMenu m;
+    m.addSectionHeader ("Rebuild " + st.displayName());
+    m.addItem (1, hasInst ? "Play it through " + proc.host.getInstrumentName() + " (panel 2, current preset)"
+                          : juce::String ("Play it through an instrument: load one in panel 2 first"),
+               hasInst && ! proc.isRendering());
+    if (drums)
+        m.addItem (2, "Rebuild from its own cleanest hits (re-process)", ! proc.stems.isBusy());
+    if (st.rebuiltFile.existsAsFile())
+    {
+        m.addSeparator();
+        m.addItem (3, "Show the rebuilt file");
+    }
+    m.addSeparator();
+    m.addItem (4, drums ? "Tip: Groove Agent SE plays drum MIDI with a real kit" : "Tip: HALion Sonic gives natural bass, keys and strings", false);
+    juce::Component::SafePointer<StemPanel> safe (this);
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&target), [safe, index, st] (int r)
+    {
+        if (safe == nullptr || r == 0) return;
+        if (r == 1)
+        {
+            const auto err = safe->proc.renderStemWithInstrument (index);
+            safe->status (err.isEmpty() ? "Rebuilding " + st.displayName() + "..." : err);
+        }
+        else if (r == 2)
+        {
+            safe->rebuildDrums.setToggleState (true, juce::sendNotification);
+            safe->proc.stemOptions.rebuildDrums = true;
+            safe->reprocessButton.triggerClick();
+        }
+        else if (r == 3) st.rebuiltFile.revealToUser();
+    });
 }

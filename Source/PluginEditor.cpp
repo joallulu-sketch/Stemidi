@@ -207,7 +207,7 @@ AudioToMidiEditor::AudioToMidiEditor (AudioToMidiProcessor& p)
     proc.host.addChangeListener (this);
     updateInstrumentLabel();
     setStatus ("Latency " + juce::String (proc.getLatencySamples()) + " samples (compensated by Cubase).");
-    setSize (980, 700);
+    setSize (980, 800);
     startTimerHz (25);
 }
 
@@ -351,14 +351,16 @@ void AudioToMidiEditor::timerCallback()
 {
     proc.drainCapture();
     const auto count = proc.getCapturedNotes().size();
-    if (count != lastNoteCount || proc.isHostPlaying())
+    // Only redraw what changed: an idle window costs (almost) nothing.
+    if ((count != lastNoteCount || proc.isHostPlaying()) && noteView.isShowing())
     {
         lastNoteCount = count;
         noteView.repaint();
         dragSource.repaint();
     }
     editorButton.setButtonText (proc.host.isEditorOpen() ? "Close Editor" : "Open Editor");
-    repaint (getLocalBounds().removeFromTop (40));
+    const auto header = juce::String (proc.getHostBpm(), 1) + (proc.isHostPlaying() ? "p" : "s");
+    if (header != lastHeader) { lastHeader = header; repaint (getLocalBounds().removeFromTop (40)); }
 }
 
 void AudioToMidiEditor::changeListenerCallback (juce::ChangeBroadcaster*)

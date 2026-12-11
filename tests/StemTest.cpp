@@ -60,6 +60,10 @@ int main (int argc, char** argv)
         w->writeFromAudioSampleBuffer (mix, 0, n);
         w.reset();
     }
+    r.splitDrums = juce::SystemStats::getEnvironmentVariable ("A2M_SPLIT_DRUMS", "1") != "0";
+    r.cpuUse = 2;
+    r.cleanup = (float) juce::SystemStats::getEnvironmentVariable ("A2M_CLEANUP", "0.6").getDoubleValue();
+    r.rebuildDrums = juce::SystemStats::getEnvironmentVariable ("A2M_REBUILD", "1") != "0";
     r.model = (argc > 3 && juce::String (argv[3]) == "6") ? StemSeparator::Model::SixStems : StemSeparator::Model::FourStems;
     r.bpm = 120.0;
     std::printf ("model folder: %s (installed=%d)\n", StemSeparator::getModelFolder().getFullPathName().toRawUTF8(),
@@ -87,17 +91,21 @@ int main (int argc, char** argv)
     std::printf ("%s\n", sep.getLastMessage().toRawUTF8());
     std::printf ("total time %.1f s\n", secs);
 
-    int ok = 0, bassNotes = 0;
+    int ok = 0, bassNotes = 0, pieces = 0, kickNotes = 0, snareNotes = 0;
     for (const auto& s : sep.getStems())
     {
         std::printf ("  %-7s silent=%d mode=%-5s notes=%4d wav=%d mid=%d\n", s.name.toRawUTF8(), (int) s.silent, s.modeLabel.toRawUTF8(),
                      (int) s.notes.size(), (int) s.wavFile.existsAsFile(), (int) s.midiFile.existsAsFile());
-        ok += s.wavFile.existsAsFile() ? 1 : 0;
+        if (s.isDrumPiece()) { ++pieces; if (s.name == "kick") kickNotes = (int) s.notes.size(); if (s.name == "snare") snareNotes = (int) s.notes.size(); }
+        else ok += s.wavFile.existsAsFile() ? 1 : 0;
         if (s.name == "bass") bassNotes = (int) s.notes.size();
     }
     const bool all = r.outputFolder.getChildFile ("All stems.mid").existsAsFile();
     std::printf ("All stems.mid: %d\n", (int) all);
-    const bool pass = ok == (r.model == StemSeparator::Model::SixStems ? 6 : 4) && all && bassNotes > 0;
+    const auto& t = sep.getTempo();
+    std::printf ("tempo: detected=%d song=%.2f used=%.2f downbeat=%.3f lead-in=%.3f\n", (int) t.detected, t.songBpm, t.usedBpm, t.downbeatSec, t.leadInSec);
+    const bool drumsOk = ! r.splitDrums || (pieces == 4 && kickNotes > 0 && snareNotes > 0);
+    const bool pass = ok == (r.model == StemSeparator::Model::SixStems ? 6 : 4) && all && bassNotes > 0 && drumsOk;
     std::printf ("RESULT: %s\n", pass ? "PASS" : "FAIL");
     return pass ? 0 : 1;
 }

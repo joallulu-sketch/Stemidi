@@ -44,6 +44,7 @@ AudioToMidiProcessor::~AudioToMidiProcessor()
     stems.removeChangeListener (this);
     stems.cancel();
     filePool.removeAllJobs (true, 10000);
+    renderPool.removeAllJobs (true, 20000);
     host.unload();
 }
 
@@ -390,6 +391,142 @@ juce::String AudioToMidiProcessor::separateFile (const juce::File& file, StemSep
     r.sigNum = (int) getHostTimeSigNum();
     r.sigDen = (int) getHostTimeSigDen();
     r.startPpq = 0.0;
+    r.useSongTempo = stemOptions.useSongTempo;
+    r.alignToGrid = stemOptions.alignToGrid;
+    r.splitDrums = stemOptions.splitDrums;
+    r.rebuildDrums = stemOptions.rebuildDrums;
+    r.cleanup = stemOptions.cleanup;
+    r.cpuUse = stemOptions.cpuUse;
+    return stems.start (r);
+}
+
+juce::String AudioToMidiProcessor::renderStemWithInstrument (int stemIndex)
+{
+    if (rendering.load()) return "A render is already running.";
+    const auto& list = stems.getStems();
+    if (stemIndex < 0 || stemIndex >= (int) list.size()) return "Unknown stem.";
+    const auto st = list[(size_t) stemIndex];
+    if (st.notes.empty()) return st.displayName() + " has no notes to play.";
+    auto state = host.saveState();
+    if (state == nullptr) return "Load an instrument in panel 2 first (for example Groove Agent SE for drums or HALion Sonic for bass and keys), pick the kit or preset, then try again.";
+
+    juce::PluginDescription desc;
+    if (auto* d = state->getFirstChildElement()) desc.loadFromXml (*d);
+    juce::String err;
+    constexpr double sr = 44100.0;
+    constexpr int block = 512;
+    auto inst = host.getFormatManager().createPluginInstance (desc, sr, block, err);
+    if (inst == nullptr) return "Could not open " + desc.name + ": " + err;
+    juce::MemoryBlock mb;
+    if (mb.fromBase64Encoding (state->getStringAttribute ("state"))) inst->setStateInformation (mb.getData(), (int) mb.getSize());
+
+    const auto& t = stems.getTempo();
+    const double notesStartPpq = t.songTempoUsed ? 0.0 : stems.getLastRequest().startPpq;
+    const double samplesPerPpq = 60.0 / juce::jmax (1.0, t.usedBpm) * sr;
+    juce::int64 length = 0;
+    {
+        juce::AudioFormatManager fm; fm.registerBasicFormats();
+        if (std::unique_ptr<juce::AudioFormatReader> rd (fm.createReaderFor (st.wavFile)); rd != nullptr)
+            length = (juce::int64) ((double) rd->lengthInSamples * sr / rd->sampleRate);
+    }
+    for (const auto& n : st.notes) length = juce::jmax (length, (juce::int64) ((n.endPpq - notesStartPpq) * samplesPerPpq));
+    length += (juce::int64) (3.0 * sr); // release tail
+
+    const auto instName = juce::File::createLegalFileName (desc.name);
+    const auto outFile = st.wavFile.getParentDirectory().getChildFile ("Rebuilt " + st.displayName() + " (" + instName + ").wav");
+    const int channel = juce::jlimit (1, 16, st.channel);
+    rendering = true;
+    setRenderStatus ("Rebuilding " + st.displayName() + " with " + desc.name + "...");
+
+    std::shared_ptr<juce::AudioPluginInstance> shared (inst.release());
+    auto aliveFlag = alive;
+    renderPool.addJob ([this, aliveFlag, shared, st, notesStartPpq, samplesPerPpq, length, outFile, channel, stemIndex, name = desc.name]
+    {
+        struct Ev { juce::int64 pos; juce::MidiMessage m; };
+        std::vector<Ev> evs;
+        for (const auto& n : st.notes)
+        {
+            const auto on = (juce::int64) std::llround ((n.startPpq - notesStartPpq) * samplesPerPpq);
+            const auto off = juce::jmax (on + 1, (juce::int64) std::llround ((n.endPpq - notesStartPpq) * samplesPerPpq));
+            if (on < 0) continue;
+            evs.push_back ({ on, juce::MidiMessage::noteOn (channel, n.note, (juce::uint8) juce::jlimit (1, 127, n.velocity)) });
+            evs.push_back ({ off, juce::MidiMessage::noteOff (channel, n.note) });
+        }
+        std::stable_sort (evs.begin(), evs.end(), [] (const Ev& a, const Ev& b)
+                          { return a.pos != b.pos ? a.pos < b.pos : (a.m.isNoteOff() && ! b.m.isNoteOff()); });
+
+        juce::String result;
+        auto& p = *shared;
+        p.setPlayConfigDetails (0, 2, sr, block);
+        p.setNonRealtime (true);
+        p.prepareToPlay (sr, block);
+        const int outCh = juce::jmax (2, p.getTotalNumOutputChannels());
+        juce::AudioBuffer<float> buf (outCh, block);
+        juce::MidiBuffer midi;
+        // let sample-based instruments finish loading their samples before the first note
+        for (int i = 0; i < (int) (2.0 * sr / block); ++i) { buf.clear(); midi.clear(); p.processBlock (buf, midi); }
+
+        outFile.deleteFile();
+        std::unique_ptr<juce::FileOutputStream> os (outFile.createOutputStream());
+        juce::WavAudioFormat wav;
+        std::unique_ptr<juce::AudioFormatWriter> w;
+        if (os != nullptr) w.reset (wav.createWriterFor (os.get(), sr, 2, 24, {}, 0));
+        if (w == nullptr) result = "Could not write " + outFile.getFullPathName();
+        else
+        {
+            os.release();
+            size_t e = 0;
+            float peak = 0.0f;
+            for (juce::int64 pos = 0; pos < length && *aliveFlag; pos += block)
+            {
+                const int num = (int) juce::jmin ((juce::int64) block, length - pos);
+                buf.clear(); midi.clear();
+                while (e < evs.size() && evs[e].pos < pos + num) { midi.addEvent (evs[e].m, (int) juce::jmax ((juce::int64) 0, evs[e].pos - pos)); ++e; }
+                juce::AudioBuffer<float> view (buf.getArrayOfWritePointers(), outCh, num);
+                p.processBlock (view, midi);
+                if (p.getTotalNumOutputChannels() == 1) view.copyFrom (1, 0, view, 0, 0, num);
+                peak = juce::jmax (peak, view.getMagnitude (0, num));
+                w->writeFromAudioSampleBuffer (view, 0, num);
+                if ((pos / block) % 200 == 0) setRenderStatus ("Rebuilding " + st.displayName() + " with " + name + ": " + juce::String ((int) (100 * pos / length)) + "%");
+            }
+            w.reset();
+            if (peak < 1.0e-5f) result = name + " stayed silent. Check that its kit or preset is loaded and that it listens on MIDI channel " + juce::String (channel) + ".";
+        }
+        p.releaseResources();
+        juce::MessageManager::callAsync ([this, aliveFlag, shared, result, outFile, stemIndex, st, name]() mutable
+        {
+            shared.reset(); // plugin instances are deleted on the message thread
+            if (! *aliveFlag) return;
+            if (result.isEmpty())
+            {
+                stems.setRebuiltFile (stemIndex, outFile);
+                setRenderStatus ("Rebuilt " + st.displayName() + " with " + name + ". Drag the Rebuilt chip into Cubase.");
+            }
+            else setRenderStatus (result);
+            rendering = false;
+        });
+    });
+    return {};
+}
+
+juce::String AudioToMidiProcessor::reprocessStems (double tempoOverrideBpm, double downbeatOverrideSec)
+{
+    if (! stems.hasLastRequest()) return "Separate a song first.";
+    auto r = stems.getLastRequest();
+    if (! r.audioFile.existsAsFile()) return "The original audio is no longer available: " + r.audioFile.getFullPathName();
+    r.baseSettings = readSettings();
+    r.transpose = getTranspose();
+    if (r.startPpq == 0.0) { r.bpm = getHostBpm(); r.sigNum = (int) getHostTimeSigNum(); r.sigDen = (int) getHostTimeSigDen(); }
+    const bool recorded = r.startPpq != 0.0 || r.audioFile.getParentDirectory() == juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("Stemidi");
+    r.useSongTempo = recorded ? false : stemOptions.useSongTempo;
+    r.alignToGrid = stemOptions.alignToGrid;
+    r.splitDrums = stemOptions.splitDrums;
+    r.rebuildDrums = stemOptions.rebuildDrums;
+    r.cleanup = stemOptions.cleanup;
+    r.cpuUse = stemOptions.cpuUse;
+    r.tempoOverrideBpm = tempoOverrideBpm;
+    r.downbeatOverrideSec = downbeatOverrideSec;
+    r.deleteInputWhenDone = false;
     return stems.start (r);
 }
 
@@ -445,8 +582,8 @@ juce::String AudioToMidiProcessor::separateRecordedAudio (StemSeparator::Model m
         if (len < (int) (stemRecSr * 1.0)) return "No track audio recorded yet. Turn on 'Record audio for stems' and 'Capture', then play the section in Cubase.";
         sr = stemRecSr;
         startPpq = stemRecStartPpq;
-        tmp = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("Stemidi")
-                  .getChildFile ("Recorded track " + juce::Time::getCurrentTime().formatted ("%Y-%m-%d %H-%M-%S") + ".wav");
+        // kept (and replaced by the next recording) so the stems can be re-processed
+        tmp = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("Stemidi").getChildFile ("Recorded track.wav");
         tmp.getParentDirectory().createDirectory();
         tmp.deleteFile();
         juce::WavAudioFormat wav;
@@ -467,7 +604,13 @@ juce::String AudioToMidiProcessor::separateRecordedAudio (StemSeparator::Model m
     r.sigNum = (int) getHostTimeSigNum();
     r.sigDen = (int) getHostTimeSigDen();
     r.startPpq = startPpq;
-    r.deleteInputWhenDone = true;
+    r.deleteInputWhenDone = false;
+    r.useSongTempo = false; // the recording sits on Cubase's timeline already
+    r.alignToGrid = false;
+    r.splitDrums = stemOptions.splitDrums;
+    r.rebuildDrums = stemOptions.rebuildDrums;
+    r.cleanup = stemOptions.cleanup;
+    r.cpuUse = stemOptions.cpuUse;
     return stems.start (r);
 }
 
@@ -478,6 +621,20 @@ void AudioToMidiProcessor::changeListenerCallback (juce::ChangeBroadcaster*)
     x->setAttribute ("bpm", stems.getBpm());
     x->setAttribute ("num", stems.getSigNum());
     x->setAttribute ("den", stems.getSigDen());
+    const auto& t = stems.getTempo();
+    x->setAttribute ("tDetected", t.detected);
+    x->setAttribute ("tSongUsed", t.songTempoUsed);
+    x->setAttribute ("tSong", t.songBpm);
+    x->setAttribute ("tUsed", t.usedBpm);
+    x->setAttribute ("tDown", t.downbeatSec);
+    x->setAttribute ("tLead", t.leadInSec);
+    if (stems.hasLastRequest())
+    {
+        const auto& lr = stems.getLastRequest();
+        x->setAttribute ("src", lr.audioFile.getFullPathName());
+        x->setAttribute ("model", (int) lr.model);
+        x->setAttribute ("startPpq", lr.startPpq);
+    }
     for (const auto& st : stems.getStems())
     {
         auto* e = x->createNewChildElement ("Stem");
@@ -487,6 +644,8 @@ void AudioToMidiProcessor::changeListenerCallback (juce::ChangeBroadcaster*)
         e->setAttribute ("ch", st.channel);
         e->setAttribute ("silent", st.silent);
         e->setAttribute ("mode", st.modeLabel);
+        e->setAttribute ("parent", st.parent);
+        e->setAttribute ("rebuilt", st.rebuiltFile.getFullPathName());
         juce::String packed;
         for (const auto& cn : st.notes)
             packed << cn.note << ',' << cn.velocity << ',' << juce::String (cn.startPpq, 4) << ',' << juce::String (cn.endPpq, 4) << ';';
@@ -518,6 +677,13 @@ void AudioToMidiProcessor::getStateInformation (juce::MemoryBlock& destData)
         const juce::ScopedLock sl (stemsStateLock);
         if (stemsState != nullptr && stemsState->getNumChildElements() > 0) root.addChildElement (new juce::XmlElement (*stemsState));
     }
+    auto* so = root.createNewChildElement ("StemOptions");
+    so->setAttribute ("songTempo", stemOptions.useSongTempo);
+    so->setAttribute ("align", stemOptions.alignToGrid);
+    so->setAttribute ("split", stemOptions.splitDrums);
+    so->setAttribute ("rebuild", stemOptions.rebuildDrums);
+    so->setAttribute ("cleanup", (double) stemOptions.cleanup);
+    so->setAttribute ("cpu", stemOptions.cpuUse);
     copyXmlToBinary (root, destData);
 }
 
@@ -537,6 +703,19 @@ void AudioToMidiProcessor::setStateInformation (const void* data, int sizeInByte
     std::shared_ptr<juce::XmlElement> inst;
     if (auto* i = root->getChildByName ("Instrument")) inst = std::make_shared<juce::XmlElement> (*i);
 
+    if (auto* so = root->getChildByName ("StemOptions"))
+    {
+        StemOptions o;
+        o.useSongTempo = so->getBoolAttribute ("songTempo", true);
+        o.alignToGrid = so->getBoolAttribute ("align", true);
+        o.splitDrums = so->getBoolAttribute ("split", true);
+        o.rebuildDrums = so->getBoolAttribute ("rebuild", true);
+        o.cleanup = (float) so->getDoubleAttribute ("cleanup", 0.6);
+        o.cpuUse = juce::jlimit (0, 2, so->getIntAttribute ("cpu", 1));
+        auto apply = [this, o] { stemOptions = o; };
+        if (juce::MessageManager::getInstance()->isThisTheMessageThread()) apply();
+        else { auto aliveFlag = alive; juce::MessageManager::callAsync ([aliveFlag, apply] { if (*aliveFlag) apply(); }); }
+    }
     std::shared_ptr<juce::XmlElement> stemsXml;
     if (auto* st = root->getChildByName ("Stems")) stemsXml = std::make_shared<juce::XmlElement> (*st);
 
@@ -554,6 +733,8 @@ void AudioToMidiProcessor::setStateInformation (const void* data, int sizeInByte
                 si.channel = e->getIntAttribute ("ch", 1);
                 si.silent = e->getBoolAttribute ("silent");
                 si.modeLabel = e->getStringAttribute ("mode");
+                si.parent = e->getStringAttribute ("parent");
+                if (e->getStringAttribute ("rebuilt").isNotEmpty()) si.rebuiltFile = juce::File (e->getStringAttribute ("rebuilt"));
                 for (auto& tok : juce::StringArray::fromTokens (e->getStringAttribute ("notes"), ";", {}))
                 {
                     auto f = juce::StringArray::fromTokens (tok, ",", {});
@@ -561,8 +742,22 @@ void AudioToMidiProcessor::setStateInformation (const void* data, int sizeInByte
                 }
                 list.push_back (std::move (si));
             }
+            TempoInfo t;
+            t.detected = stemsXml->getBoolAttribute ("tDetected");
+            t.songTempoUsed = stemsXml->getBoolAttribute ("tSongUsed");
+            t.songBpm = stemsXml->getDoubleAttribute ("tSong");
+            t.usedBpm = stemsXml->getDoubleAttribute ("tUsed", stemsXml->getDoubleAttribute ("bpm", 120.0));
+            t.downbeatSec = stemsXml->getDoubleAttribute ("tDown");
+            t.leadInSec = stemsXml->getDoubleAttribute ("tLead");
+            StemSeparator::Request last;
+            last.audioFile = juce::File (stemsXml->getStringAttribute ("src"));
+            last.model = (StemSeparator::Model) stemsXml->getIntAttribute ("model", 0);
+            last.startPpq = stemsXml->getDoubleAttribute ("startPpq");
+            last.outputFolder = juce::File (stemsXml->getStringAttribute ("folder"));
+            last.sigNum = stemsXml->getIntAttribute ("num", 4);
+            last.sigDen = stemsXml->getIntAttribute ("den", 4);
             stems.setStems (std::move (list), juce::File (stemsXml->getStringAttribute ("folder")), stemsXml->getDoubleAttribute ("bpm", 120.0),
-                            stemsXml->getIntAttribute ("num", 4), stemsXml->getIntAttribute ("den", 4));
+                            stemsXml->getIntAttribute ("num", 4), stemsXml->getIntAttribute ("den", 4), t, last);
             stems.sendSynchronousChangeMessage(); // refreshes the saved-state snapshot and any open editor
         }
         captured = notes;

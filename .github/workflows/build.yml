@@ -57,11 +57,12 @@ jobs:
           exe=$(find build -type f \( -name A2MHostTest -o -name A2MHostTest.exe \) -not -path "*.dSYM*" | head -n 1)
           if [ "$RUNNER_OS" = "Linux" ]; then xvfb-run -a "$exe" "$plug" "$synth"; else "$exe" "$plug" "$synth"; fi
 
-      - name: Stem separation test (6-stem model, synthetic mix)
+      - name: Stem separation test (6-stem model + drum split, synthetic mix)
         shell: bash
         run: |
           mkdir -p models
           curl -sL -o models/ggml-model-htdemucs-6s-f16.bin https://huggingface.co/datasets/Retrobear/demucs.cpp/resolve/main/ggml-model-htdemucs-6s-f16.bin
+          curl -sL -o models/ggml-model-drumsep-v3-f16.bin https://github.com/joallulu-sketch/Stemidi/releases/download/models-v1/ggml-model-drumsep-v3-f16.bin
           exe=$(find build -type f \( -name A2MStemTest -o -name A2MStemTest.exe \) -not -path "*.dSYM*" | head -n 1)
           export A2M_MODEL_DIR="$PWD/models"
           if [ "$RUNNER_OS" = "Linux" ]; then xvfb-run -a "$exe" --synth stem-out 6; else "$exe" --synth stem-out 6; fi

@@ -24,23 +24,29 @@ int main (int argc, char** argv)
     {
         const juce::File dir { juce::String (argv[3]) };
         std::vector<StemInfo> list;
-        const char* names[] = { "vocals", "drums", "bass", "guitar", "piano", "other" };
+        const char* names[] = { "vocals", "drums", "kick", "snare", "toms", "cymbals", "bass", "guitar", "piano", "other" };
         int k = 0;
         for (auto* n : names)
         {
             StemInfo si; si.name = n;
-            si.wavFile = dir.getChildFile (si.displayName() + ".wav");
+            const bool piece = si.name == "kick" || si.name == "snare" || si.name == "toms" || si.name == "cymbals";
+            if (piece) si.parent = "drums";
+            si.wavFile = dir.getChildFile ((piece ? "Drums - " : "") + si.displayName() + ".wav");
+            const auto rb = dir.getChildFile ("Rebuilt " + si.displayName() + ".wav");
+            if (rb.existsAsFile()) si.rebuiltFile = rb;
             if (! si.wavFile.existsAsFile()) continue;
             juce::String label;
             StemSeparator::settingsForStem (si.name, {}, label);
-            si.modeLabel = label;
-            si.channel = si.name == "drums" ? 10 : 1;
+            si.modeLabel = piece ? juce::String ("Drums") : label;
+            si.channel = (si.name == "drums" || piece) ? 10 : 1;
             si.silent = si.name == "vocals" && dir.getChildFile ("Vocals.mid").existsAsFile() == false;
             if (! si.silent) for (int i = 0; i < 40 + 37 * k; ++i) si.notes.push_back ({ 40 + i % 20, 100, i * 0.25, i * 0.25 + 0.2 });
             list.push_back (std::move (si));
             ++k;
         }
-        proc.stems.setStems (std::move (list), dir, 120.0, 4, 4);
+        TempoInfo t; t.detected = t.songTempoUsed = true; t.songBpm = t.usedBpm = 120.0; t.downbeatSec = 0.52; t.leadInSec = 1.48;
+        StemSeparator::Request last; last.audioFile = dir.getChildFile ("song.wav"); last.outputFolder = dir;
+        proc.stems.setStems (std::move (list), dir, 120.0, 4, 4, t, last);
     }
     std::unique_ptr<juce::AudioProcessorEditor> ed (proc.createEditor());
     if (argc > 3) if (auto* e = dynamic_cast<AudioToMidiEditor*> (ed.get())) e->showStemsTab (true);

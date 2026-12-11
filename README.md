@@ -26,13 +26,49 @@ converts every stem to its own MIDI track with a detection mode that suits it:
 | Stem | Detection | MIDI channel |
 |---|---|---|
 | Vocals | Mono, C2-G6 | 1 |
-| Drums | Drums (kick 36, snare 38, hi-hat 42) | 10 |
+| Drums | all drum pieces combined | 10 |
+| Drums: Kick / Snare / Toms / Cymbals | own hit detector per piece; toms split into high 50 / mid 47 / floor 43, cymbals into closed hat 42 / open hat 46 / crash 49 / ride 51 | 10 |
 | Bass | Mono, B0-G4 | 1 |
 | Guitar (6-stem model) | Poly, up to 6 voices | 1 |
 | Piano (6-stem model) | Poly, up to 8 voices | 1 |
 | Other | Poly | 1 |
 
 Threshold, sensitivity, min length, dynamics and transpose from panel 1 apply to every stem.
+
+### Tempo detection
+
+With **Use song tempo** on, Stemidi detects the song's tempo and first downbeat and writes all MIDI in that
+tempo (the `.mid` files carry it, so Cubase can import it with the MIDI). **Line up bars with Cubase** adds a
+short lead-in to every stem and MIDI file so the song's first downbeat lands exactly on a bar line. If the
+detection picks half or double time, or bar 1 is a beat off, use **/2**, **x2**, **< Beat**, **Beat >**: they
+re-process in seconds because the separation is cached. Turn the option off to keep the Cubase project tempo
+(recorded track audio always uses the project tempo, since it already sits on the Cubase timeline).
+
+### Individual drum stems
+
+**Split drums** runs a second model (DrumSep, 167 MB, downloads once) on the drum stem and writes
+`Drums - Kick.wav`, `Drums - Snare.wav`, `Drums - Toms.wav`, `Drums - Cymbals.wav`, each with its own MIDI.
+
+### Spill removal and rebuilt instruments
+
+- **Clean up spill** (0-100 %) turns down the parts of each stem that are only a faint share of the sound at
+  that moment (leakage from a louder instrument), then gates each stem where it isn't playing. Content a stem
+  genuinely shares with another stem is left alone, so instruments are not thinned out.
+- **Rebuild drums from their own hits** picks the cleanest, fullest real hit of every drum and re-triggers it
+  at each detected hit with the original dynamics: drum stems with no spill at all, still sounding like the
+  original kit. They appear as `Rebuilt Kick.wav`, ... and on each row's **Rebuilt** chip.
+- **Rebuild... > Play it through (instrument)** renders any stem's MIDI through the instrument loaded in panel 2
+  (with its current preset or kit) into `Rebuilt <Stem> (<Instrument>).wav`, on the same timeline as the stems.
+  Groove Agent SE (drums) and HALion Sonic (bass, keys, strings) that come with Cubase give natural results.
+
+### Light on the CPU
+
+- Live detection skips silent passages and uses optimised transforms: about 60 % less CPU than 1.1 in mono and
+  drum modes and about 40 % less in poly mode, with identical results.
+- Separation runs at low priority (on Apple Silicon it prefers the efficiency cores) and the **CPU** menu picks
+  how many cores it may use: Light (2), Balanced (half, default) or Fastest.
+- Results are cached, so re-processing with other options takes seconds instead of minutes.
+- The editor only redraws what changed, and hidden tabs stop updating.
 
 Two ways to feed it:
 
@@ -54,8 +90,8 @@ once on first use from Hugging Face into
 Offline? Download `ggml-model-htdemucs-4s-f16.bin` or `ggml-model-htdemucs-6s-f16.bin` from
 https://huggingface.co/datasets/Retrobear/demucs.cpp and drop it onto the plug-in window.
 
-Separation runs on the CPU in the background (offline, not real time), using all but one core. Expect
-roughly 1-2x the song length on an Apple Silicon or modern 8-core PC, longer on older machines. Vocal and
+Separation runs on the CPU in the background (offline, not real time). Expect roughly 1-3x the song length on
+an Apple Silicon or modern 8-core PC with the drum split (less on CPU: Fastest), longer on older machines. Vocal and
 drum MIDI from a separated stem is much cleaner than from the full mix; chords in "Other" remain the hardest.
 
 ![Stem separation tab](docs/screenshot-stems.png)
@@ -141,7 +177,10 @@ The included test (`AnalyzerTest`) measures detection on synthetic material at 4
 - **Poly mode can't separate a note from the same note an octave above.** Octave doublings in a chord are usually
   merged into one note, and dense mixes are harder than solo instruments. Use it on isolated stems for best results.
 - **Mono mode expects one note at a time.** Reverb tails and heavy distortion reduce accuracy.
-- **Drum mode classifies into three classes only**: kick, snare and hi-hat.
+- **Live drum mode classifies into three classes only**: kick, snare and hi-hat. For toms and cymbals, use
+  Stem Separation with Split drums.
+- On a synthetic test song (`A2MStemTest`), drum-piece MIDI from separated stems found 24/24 kicks and 24/24
+  snares within 20 ms (about 1 ms average error) and 89/96 hi-hats.
 
 ## Building from source
 
@@ -171,6 +210,8 @@ Tagging a commit `v1.0.0` publishes a release.
 Stem separation uses [demucs.cpp](https://github.com/sevagh/demucs.cpp) by Sevag H (MIT, vendored in
 `ThirdParty/demucs`), [Eigen](https://eigen.tuxfamily.org) (MPL2, headers only), and the Demucs v4 weights
 from Meta's [Demucs](https://github.com/facebookresearch/demucs) (MIT), converted by the demucs.cpp project.
+Drum splitting uses the [DrumSep](https://github.com/inagoy/drumsep) model by Iñaki Goyeneche (MIT), converted for
+demucs.cpp and published in this repository's `models-v1` release.
 
 
 Stemidi's own source code is yours. It is built on [JUCE](https://juce.com), which is dual-licensed under

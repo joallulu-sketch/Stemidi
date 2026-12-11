@@ -62,7 +62,21 @@ public:
     a2m::Settings getDetectionSettings() const { return readSettings(); }
     int getTranspose() const;
     double getQuantizeGrid() const;
+    struct StemOptions
+    {
+        bool useSongTempo = true, alignToGrid = true, splitDrums = true, rebuildDrums = true;
+        float cleanup = 0.6f;
+        int cpuUse = 1;
+    };
+    StemOptions stemOptions;                                                          // message thread
     juce::String separateFile (const juce::File& file, StemSeparator::Model model);   // message thread
+    // Runs the last separation again with the current options (uses the cached stems: seconds, not minutes).
+    // Plays a stem's MIDI through a copy of the instrument loaded in panel 2 (same preset / kit) and writes
+    // "Rebuilt <Stem> (<Instrument>).wav" next to the stem, on the same timeline. Message thread.
+    juce::String renderStemWithInstrument (int stemIndex);
+    bool isRendering() const noexcept { return rendering.load(); }
+    juce::String getRenderStatus() const { const juce::ScopedLock sl (renderLock); return renderStatus; }
+    juce::String reprocessStems (double tempoOverrideBpm = 0.0, double downbeatOverrideSec = -1.0);
     juce::String separateRecordedAudio (StemSeparator::Model model);                  // message thread
 
     // Records the track's audio while "Capture" is on and Cubase plays, for stem separation.
@@ -105,6 +119,11 @@ private:
 
     std::atomic<bool> fileJobRunning { false };
     juce::ThreadPool filePool { 1 };
+    juce::ThreadPool renderPool { 1 };
+    std::atomic<bool> rendering { false };
+    juce::CriticalSection renderLock;
+    juce::String renderStatus;
+    void setRenderStatus (const juce::String& s) { const juce::ScopedLock sl (renderLock); renderStatus = s; }
     std::shared_ptr<std::atomic<bool>> alive = std::make_shared<std::atomic<bool>> (true);
     std::vector<float> monoBuf;
 
