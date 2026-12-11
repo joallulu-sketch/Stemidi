@@ -29,6 +29,7 @@ AudioToMidiProcessor::AudioToMidiProcessor()
     pMidiOut = apvts.getRawParameterValue (IDs::midiOut);
     pRecord = apvts.getRawParameterValue (IDs::record);
     pMidiChannel = apvts.getRawParameterValue (IDs::midiChannel);
+    stems.addChangeListener (this);
 
     openCaptured.fill (-1);
     for (int i = 0; i < 128; ++i) playedFor[(size_t) i] = i;
@@ -40,6 +41,8 @@ AudioToMidiProcessor::AudioToMidiProcessor()
 AudioToMidiProcessor::~AudioToMidiProcessor()
 {
     *alive = false;
+    stems.removeChangeListener (this);
+    stems.cancel();
     filePool.removeAllJobs (true, 10000);
     host.unload();
 }
@@ -149,6 +152,8 @@ void AudioToMidiProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
         }
     lastBpm = bpm;
     lastPlaying = playing;
+    if (stemRecArmed.load (std::memory_order_relaxed))
+        recordStemAudio (buffer, numIn, n, playing && pRecord->load() > 0.5f, ppqStart, bpm);
 
     // --- analysis ---
     if ((int) monoBuf.size() < n) monoBuf.resize ((size_t) n); // only if the host breaks its block-size promise
@@ -294,43 +299,24 @@ void AudioToMidiProcessor::clearCapture()
 
 juce::MidiFile AudioToMidiProcessor::buildMidiFile (bool relativeToFirstBar) const
 {
-    constexpr int tpq = 960;
-    const double grid = quantizeGrid ((int) apvts.getRawParameterValue (IDs::quantize)->load());
     const int channel = juce::jlimit (1, 16, (int) pMidiChannel->load());
     const double barLen = getHostTimeSigNum() * 4.0 / juce::jmax (1.0, getHostTimeSigDen());
-
-    auto notes = captured;
-    std::sort (notes.begin(), notes.end(), [] (const CapturedNote& a, const CapturedNote& b) { return a.startPpq < b.startPpq; });
-
     double base = 0.0;
-    if (relativeToFirstBar && ! notes.empty()) base = std::floor (notes.front().startPpq / barLen) * barLen;
-
-    juce::MidiMessageSequence tempoTrack, track;
-    tempoTrack.addEvent (juce::MidiMessage::tempoMetaEvent ((int) std::lround (60000000.0 / juce::jmax (1.0, getHostBpm()))), 0.0);
-    tempoTrack.addEvent (juce::MidiMessage::timeSignatureMetaEvent ((int) getHostTimeSigNum(), (int) getHostTimeSigDen()), 0.0);
-    track.addEvent (juce::MidiMessage::textMetaEvent (3, "AudioToMidi"), 0.0);
-
-    for (const auto& cn : notes)
+    if (relativeToFirstBar && ! captured.empty())
     {
-        double s = cn.startPpq - base, e = cn.endPpq - base;
-        if (grid > 0.0)
-        {
-            const double len = juce::jmax (grid * 0.5, std::round ((e - s) / grid) * grid);
-            s = std::round (s / grid) * grid;
-            e = s + len;
-        }
-        if (s < 0.0) { e -= s; s = 0.0; }
-        if (e <= s) e = s + 1.0 / 32.0;
-        track.addEvent (juce::MidiMessage::noteOn (channel, cn.note, (juce::uint8) juce::jlimit (1, 127, cn.velocity)), s * tpq);
-        track.addEvent (juce::MidiMessage::noteOff (channel, cn.note), e * tpq);
+        double first = captured.front().startPpq;
+        for (const auto& cn : captured) first = std::min (first, cn.startPpq);
+        base = std::floor (first / barLen) * barLen;
     }
-    track.updateMatchedPairs();
+    const std::vector<NoteTools::Track> tracks { { "Stemidi", channel, &captured } };
+    return NoteTools::build (tracks, getHostBpm(), (int) getHostTimeSigNum(), (int) getHostTimeSigDen(), getQuantizeGrid(), base);
+}
 
-    juce::MidiFile mf;
-    mf.setTicksPerQuarterNote (tpq);
-    mf.addTrack (tempoTrack);
-    mf.addTrack (track);
-    return mf;
+int AudioToMidiProcessor::getTranspose() const { return (int) pTranspose->load(); }
+
+double AudioToMidiProcessor::getQuantizeGrid() const
+{
+    return quantizeGrid ((int) apvts.getRawParameterValue (IDs::quantize)->load());
 }
 
 juce::File AudioToMidiProcessor::writeMidiFile (const juce::File& dest, bool relativeToFirstBar) const
@@ -350,60 +336,164 @@ void AudioToMidiProcessor::analyseFile (const juce::File& file, std::function<vo
     if (fileJobRunning.exchange (true)) return;
     const auto settings = readSettings();
     const double bpm = getHostBpm();
+    const int transpose = getTranspose();
     auto aliveFlag = alive;
 
-    filePool.addJob ([this, file, settings, bpm, aliveFlag, onDone]
+    filePool.addJob ([this, file, settings, bpm, transpose, aliveFlag, onDone]
     {
         juce::String result;
         std::vector<CapturedNote> notes;
         std::unique_ptr<juce::AudioFormatReader> reader (audioFormats.createReaderFor (file));
         if (reader == nullptr) result = "Unsupported or unreadable audio file: " + file.getFileName();
+        else if (reader->lengthInSamples > (juce::int64) (reader->sampleRate * 60.0 * 30.0)) result = "The file is longer than 30 minutes.";
         else
         {
-            a2m::Analyzer an;
-            an.prepare (reader->sampleRate);
-            std::vector<a2m::NoteEvent> ev;
-            an.setSettings (settings, ev);
-            const int chunk = 8192;
-            juce::AudioBuffer<float> buf ((int) juce::jmax (1u, reader->numChannels), chunk);
-            std::vector<float> mono ((size_t) chunk);
-            for (juce::int64 posIn = 0; posIn < reader->lengthInSamples && *aliveFlag; posIn += chunk)
-            {
-                const int len = (int) std::min<juce::int64> ((juce::int64) chunk, reader->lengthInSamples - posIn);
-                reader->read (&buf, 0, len, posIn, true, true);
-                for (int i = 0; i < len; ++i)
-                {
-                    float v = 0.0f;
-                    for (int ch = 0; ch < buf.getNumChannels(); ++ch) v += buf.getReadPointer (ch)[i];
-                    mono[(size_t) i] = v / (float) buf.getNumChannels();
-                }
-                an.push (mono.data(), len, ev);
-            }
-            an.finish (ev);
-            std::stable_sort (ev.begin(), ev.end(), [] (const a2m::NoteEvent& a, const a2m::NoteEvent& b) { return a.sample < b.sample; });
-
-            const double qPerSample = bpm / 60.0 / reader->sampleRate;
-            std::array<int, 128> open; open.fill (-1);
-            for (const auto& e : ev)
-            {
-                int& o = open[(size_t) e.note];
-                if (o >= 0) { notes[(size_t) o].endPpq = juce::jmax (notes[(size_t) o].startPpq + 0.03, e.sample * qPerSample); o = -1; }
-                if (e.on) { notes.push_back ({ e.note, e.velocity, e.sample * qPerSample, e.sample * qPerSample + 0.25 }); o = (int) notes.size() - 1; }
-            }
+            const int len = (int) reader->lengthInSamples;
+            juce::AudioBuffer<float> buf ((int) juce::jmax (1u, reader->numChannels), len);
+            reader->read (&buf, 0, len, 0, true, true);
+            std::vector<float> mono ((size_t) len);
+            for (int ch = 0; ch < buf.getNumChannels(); ++ch)
+                juce::FloatVectorOperations::addWithMultiply (mono.data(), buf.getReadPointer (ch), 1.0f / (float) buf.getNumChannels(), len);
+            notes = NoteTools::analyse (mono.data(), len, reader->sampleRate, settings, bpm, 0.0, transpose, aliveFlag.get());
             result = juce::String ((int) notes.size()) + " notes detected in " + file.getFileName();
         }
 
         juce::MessageManager::callAsync ([this, aliveFlag, notes = std::move (notes), result, onDone]() mutable
         {
             if (! *aliveFlag) return;
-            const int t = (int) apvts.getRawParameterValue (IDs::transpose)->load();
-            for (auto& cn : notes) cn.note = juce::jlimit (0, 127, cn.note + t);
             captured = std::move (notes);
             openCaptured.fill (-1);
             fileJobRunning = false;
             if (onDone) onDone (result);
         });
     });
+}
+
+//==============================================================================
+juce::File AudioToMidiProcessor::getStemsRootFolder()
+{
+    return juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile ("Stemidi Stems");
+}
+
+juce::String AudioToMidiProcessor::separateFile (const juce::File& file, StemSeparator::Model model)
+{
+    StemSeparator::Request r;
+    r.audioFile = file;
+    auto folder = file.getParentDirectory().getChildFile (file.getFileNameWithoutExtension() + " - stems");
+    if (! folder.createDirectory() || ! folder.hasWriteAccess())
+        folder = getStemsRootFolder().getChildFile (file.getFileNameWithoutExtension());
+    r.outputFolder = folder;
+    r.model = model;
+    r.baseSettings = readSettings();
+    r.transpose = getTranspose();
+    r.bpm = getHostBpm();
+    r.sigNum = (int) getHostTimeSigNum();
+    r.sigDen = (int) getHostTimeSigDen();
+    r.startPpq = 0.0;
+    return stems.start (r);
+}
+
+void AudioToMidiProcessor::setRecordAudioForStems (bool shouldRecord)
+{
+    if (shouldRecord == stemRecArmed.load()) return;
+    if (! shouldRecord) { stemRecArmed = false; return; }
+    const juce::SpinLock::ScopedLockType sl (stemRecLock);
+    const double sr = currentSr > 0.0 ? currentSr : 48000.0;
+    const int maxSamples = (int) (sr * 60.0 * 10.0); // up to 10 minutes
+    if (stemRecBuffer.getNumSamples() != maxSamples || stemRecSr != sr)
+        stemRecBuffer.setSize (2, maxSamples, false, true, false);
+    stemRecLen = 0;          // every new arm starts a fresh take
+    stemRecNextPpq = -1.0;
+    stemRecSr = sr;
+    stemRecArmed = true;
+}
+
+void AudioToMidiProcessor::clearRecordedAudio()
+{
+    const juce::SpinLock::ScopedLockType sl (stemRecLock);
+    stemRecLen = 0;
+    stemRecNextPpq = -1.0;
+}
+
+void AudioToMidiProcessor::recordStemAudio (const juce::AudioBuffer<float>& in, int numIn, int n, bool active, double ppqStart, double bpm)
+{
+    if (! active || numIn <= 0) { stemRecNextPpq = -1.0; return; }
+    const juce::SpinLock::ScopedTryLockType tl (stemRecLock);
+    if (! tl.isLocked() || stemRecSr != currentSr) return;
+    int pos = stemRecLen.load (std::memory_order_relaxed);
+    const double ppqPerSample = bpm / 60.0 / currentSr;
+    // Keep one continuous pass: a jump (loop, locate) after recording started ends the take.
+    if (pos > 0 && stemRecNextPpq >= 0.0 && std::abs (ppqStart - stemRecNextPpq) > 0.05) return;
+    if (pos > 0 && stemRecNextPpq < 0.0) return; // transport restarted: keep the first take
+    if (pos == 0) stemRecStartPpq = ppqStart;
+    const int count = juce::jmin (n, stemRecBuffer.getNumSamples() - pos);
+    if (count <= 0) return;
+    stemRecBuffer.copyFrom (0, pos, in, 0, 0, count);
+    stemRecBuffer.copyFrom (1, pos, in, juce::jmin (1, numIn - 1), 0, count);
+    stemRecLen.store (pos + count, std::memory_order_release);
+    stemRecNextPpq = ppqStart + n * ppqPerSample;
+}
+
+juce::String AudioToMidiProcessor::separateRecordedAudio (StemSeparator::Model model)
+{
+    if (stems.isBusy()) return "A separation is already running.";
+    juce::File tmp;
+    double startPpq = 0.0, sr = 0.0;
+    {
+        const juce::SpinLock::ScopedLockType sl (stemRecLock);
+        const int len = stemRecLen.load();
+        if (len < (int) (stemRecSr * 1.0)) return "No track audio recorded yet. Turn on 'Record audio for stems' and 'Capture', then play the section in Cubase.";
+        sr = stemRecSr;
+        startPpq = stemRecStartPpq;
+        tmp = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("Stemidi")
+                  .getChildFile ("Recorded track " + juce::Time::getCurrentTime().formatted ("%Y-%m-%d %H-%M-%S") + ".wav");
+        tmp.getParentDirectory().createDirectory();
+        tmp.deleteFile();
+        juce::WavAudioFormat wav;
+        auto os = tmp.createOutputStream();
+        if (os == nullptr) return "Cannot write " + tmp.getFullPathName();
+        std::unique_ptr<juce::AudioFormatWriter> w (wav.createWriterFor (os.get(), sr, 2, 32, {}, 0));
+        if (w == nullptr) return "Cannot write " + tmp.getFullPathName();
+        os.release();
+        w->writeFromAudioSampleBuffer (stemRecBuffer, 0, len);
+    }
+    StemSeparator::Request r;
+    r.audioFile = tmp;
+    r.outputFolder = getStemsRootFolder().getChildFile ("Recorded " + juce::Time::getCurrentTime().formatted ("%Y-%m-%d %H-%M-%S"));
+    r.model = model;
+    r.baseSettings = readSettings();
+    r.transpose = getTranspose();
+    r.bpm = getHostBpm();
+    r.sigNum = (int) getHostTimeSigNum();
+    r.sigDen = (int) getHostTimeSigDen();
+    r.startPpq = startPpq;
+    r.deleteInputWhenDone = true;
+    return stems.start (r);
+}
+
+void AudioToMidiProcessor::changeListenerCallback (juce::ChangeBroadcaster*)
+{
+    auto x = std::make_unique<juce::XmlElement> ("Stems");
+    x->setAttribute ("folder", stems.getOutputFolder().getFullPathName());
+    x->setAttribute ("bpm", stems.getBpm());
+    x->setAttribute ("num", stems.getSigNum());
+    x->setAttribute ("den", stems.getSigDen());
+    for (const auto& st : stems.getStems())
+    {
+        auto* e = x->createNewChildElement ("Stem");
+        e->setAttribute ("name", st.name);
+        e->setAttribute ("wav", st.wavFile.getFullPathName());
+        e->setAttribute ("mid", st.midiFile.getFullPathName());
+        e->setAttribute ("ch", st.channel);
+        e->setAttribute ("silent", st.silent);
+        e->setAttribute ("mode", st.modeLabel);
+        juce::String packed;
+        for (const auto& cn : st.notes)
+            packed << cn.note << ',' << cn.velocity << ',' << juce::String (cn.startPpq, 4) << ',' << juce::String (cn.endPpq, 4) << ';';
+        e->setAttribute ("notes", packed);
+    }
+    const juce::ScopedLock sl (stemsStateLock);
+    stemsState = std::move (x);
 }
 
 //==============================================================================
@@ -424,6 +514,10 @@ void AudioToMidiProcessor::getStateInformation (juce::MemoryBlock& destData)
         e->setAttribute ("s", cn.startPpq);
         e->setAttribute ("e", cn.endPpq);
     }
+    {
+        const juce::ScopedLock sl (stemsStateLock);
+        if (stemsState != nullptr && stemsState->getNumChildElements() > 0) root.addChildElement (new juce::XmlElement (*stemsState));
+    }
     copyXmlToBinary (root, destData);
 }
 
@@ -443,8 +537,34 @@ void AudioToMidiProcessor::setStateInformation (const void* data, int sizeInByte
     std::shared_ptr<juce::XmlElement> inst;
     if (auto* i = root->getChildByName ("Instrument")) inst = std::make_shared<juce::XmlElement> (*i);
 
-    auto apply = [this, notes, inst]
+    std::shared_ptr<juce::XmlElement> stemsXml;
+    if (auto* st = root->getChildByName ("Stems")) stemsXml = std::make_shared<juce::XmlElement> (*st);
+
+    auto apply = [this, notes, inst, stemsXml]
     {
+        if (stemsXml != nullptr && ! stems.isBusy())
+        {
+            std::vector<StemInfo> list;
+            for (auto* e : stemsXml->getChildIterator())
+            {
+                StemInfo si;
+                si.name = e->getStringAttribute ("name");
+                si.wavFile = juce::File (e->getStringAttribute ("wav"));
+                if (e->getStringAttribute ("mid").isNotEmpty()) si.midiFile = juce::File (e->getStringAttribute ("mid"));
+                si.channel = e->getIntAttribute ("ch", 1);
+                si.silent = e->getBoolAttribute ("silent");
+                si.modeLabel = e->getStringAttribute ("mode");
+                for (auto& tok : juce::StringArray::fromTokens (e->getStringAttribute ("notes"), ";", {}))
+                {
+                    auto f = juce::StringArray::fromTokens (tok, ",", {});
+                    if (f.size() == 4) si.notes.push_back ({ f[0].getIntValue(), f[1].getIntValue(), f[2].getDoubleValue(), f[3].getDoubleValue() });
+                }
+                list.push_back (std::move (si));
+            }
+            stems.setStems (std::move (list), juce::File (stemsXml->getStringAttribute ("folder")), stemsXml->getDoubleAttribute ("bpm", 120.0),
+                            stemsXml->getIntAttribute ("num", 4), stemsXml->getIntAttribute ("den", 4));
+            stems.sendSynchronousChangeMessage(); // refreshes the saved-state snapshot and any open editor
+        }
         captured = notes;
         openCaptured.fill (-1);
         if (inst != nullptr) host.restoreState (*inst);

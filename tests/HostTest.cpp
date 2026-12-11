@@ -1,4 +1,4 @@
-// End-to-end test: host AudioToMidi.vst3 like Cubase would, load the test synth inside it via
+// End-to-end test: host Stemidi.vst3 like Cubase would, load the test synth inside it via
 // saved state, feed a melody, then check MIDI output timing and the rendered instrument pitch.
 #include <JuceHeader.h>
 #include <cstdio>
@@ -37,7 +37,7 @@ static std::unique_ptr<juce::XmlElement> pluginXml (const juce::MemoryBlock& hos
 
 int main (int argc, char** argv)
 {
-    if (argc < 3) { std::printf ("usage: HostTest <AudioToMidi.vst3> <TestSynth.vst3>\n"); return 2; }
+    if (argc < 3) { std::printf ("usage: HostTest <Stemidi.vst3> <TestSynth.vst3>\n"); return 2; }
     std::setvbuf (stdout, nullptr, _IONBF, 0);
     juce::ScopedJuceInitialiser_GUI init;
     juce::AudioPluginFormatManager fm;
@@ -216,7 +216,7 @@ int main (int argc, char** argv)
         std::printf ("editor %p\n", (void*) ed);
         if (ed != nullptr)
         {
-            auto* w = new juce::DocumentWindow ("AudioToMidi", juce::Colours::black, 0);
+            auto* w = new juce::DocumentWindow ("Stemidi", juce::Colours::black, 0);
             w->setUsingNativeTitleBar (false);
             w->setTitleBarHeight (0);
             w->setContentNonOwned (ed, true);

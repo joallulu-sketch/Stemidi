@@ -1,4 +1,4 @@
-name: Build AudioToMidi
+name: Build Stemidi
 
 on:
   push:
@@ -16,15 +16,15 @@ jobs:
           - name: Windows
             os: windows-latest
             cmake_args: -A x64
-            artifact: AudioToMidi-Windows-VST3
+            artifact: Stemidi-Windows-VST3
           - name: macOS
             os: macos-15
             cmake_args: -G Xcode -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
-            artifact: AudioToMidi-macOS-VST3-AU
+            artifact: Stemidi-macOS-VST3-AU
           - name: Linux
             os: ubuntu-24.04
             cmake_args: -G Ninja
-            artifact: AudioToMidi-Linux-VST3
+            artifact: Stemidi-Linux-VST3
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     steps:
@@ -38,7 +38,7 @@ jobs:
             libxinerama-dev libxcursor-dev libfreetype-dev libfontconfig1-dev libgl-dev xvfb
 
       - name: Configure
-        run: cmake -S . -B build ${{ matrix.cmake_args }} -DCMAKE_BUILD_TYPE=Release -DA2M_BUILD_HOST_TEST=ON
+        run: cmake -S . -B build ${{ matrix.cmake_args }} -DCMAKE_BUILD_TYPE=Release -DA2M_BUILD_HOST_TEST=ON -DA2M_BUILD_STEM_TEST=ON
 
       - name: Build
         run: cmake --build build --config Release --parallel 4
@@ -52,15 +52,24 @@ jobs:
       - name: End-to-end VST3 host test
         shell: bash
         run: |
-          plug=$(find build -type d -name "AudioToMidi.vst3" | head -n 1)
+          plug=$(find build -type d -name "Stemidi.vst3" | head -n 1)
           synth=$(find build -type d -name "A2M Test Synth.vst3" | head -n 1)
           exe=$(find build -type f \( -name A2MHostTest -o -name A2MHostTest.exe \) -not -path "*.dSYM*" | head -n 1)
           if [ "$RUNNER_OS" = "Linux" ]; then xvfb-run -a "$exe" "$plug" "$synth"; else "$exe" "$plug" "$synth"; fi
 
+      - name: Stem separation test (6-stem model, synthetic mix)
+        shell: bash
+        run: |
+          mkdir -p models
+          curl -sL -o models/ggml-model-htdemucs-6s-f16.bin https://huggingface.co/datasets/Retrobear/demucs.cpp/resolve/main/ggml-model-htdemucs-6s-f16.bin
+          exe=$(find build -type f \( -name A2MStemTest -o -name A2MStemTest.exe \) -not -path "*.dSYM*" | head -n 1)
+          export A2M_MODEL_DIR="$PWD/models"
+          if [ "$RUNNER_OS" = "Linux" ]; then xvfb-run -a "$exe" --synth stem-out 6; else "$exe" --synth stem-out 6; fi
+
       - name: pluginval (strictness 5)
         shell: bash
         run: |
-          plug=$(find build -type d -name "AudioToMidi.vst3" | head -n 1)
+          plug=$(find build -type d -name "Stemidi.vst3" | head -n 1)
           case "$RUNNER_OS" in
             Windows) curl -sL -o pv.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_Windows.zip; pwsh -NoProfile -Command "Expand-Archive -Force pv.zip -DestinationPath ."; ls; ./pluginval.exe --strictness-level 5 --skip-gui-tests --validate "$plug" ;;
             macOS)   curl -sL -o pv.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_macOS.zip; unzip -q pv.zip; ./pluginval.app/Contents/MacOS/pluginval --strictness-level 5 --skip-gui-tests --validate "$plug" ;;
@@ -71,9 +80,9 @@ jobs:
         shell: bash
         run: |
           mkdir -p dist
-          plug=$(find build -type d -name "AudioToMidi.vst3" | head -n 1)
+          plug=$(find build -type d -name "Stemidi.vst3" | head -n 1)
           cp -R "$plug" dist/
-          au=$(find build -type d -name "AudioToMidi.component" | head -n 1 || true)
+          au=$(find build -type d -name "Stemidi.component" | head -n 1 || true)
           if [ -n "$au" ]; then cp -R "$au" dist/; fi
           cp README.md dist/
 

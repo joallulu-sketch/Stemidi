@@ -30,9 +30,9 @@ InstrumentHost::InstrumentHost()
     formatManager.addDefaultFormats();
 
     juce::PropertiesFile::Options opts;
-    opts.applicationName = "AudioToMidi";
+    opts.applicationName = "Stemidi";
     opts.filenameSuffix = ".settings";
-    opts.folderName = "AudioToMidi";
+    opts.folderName = "Stemidi";
     opts.osxLibrarySubFolder = "Application Support";
     opts.commonToAllUsers = false;
     settings = std::make_unique<juce::PropertiesFile> (opts);

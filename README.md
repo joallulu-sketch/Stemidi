@@ -1,10 +1,10 @@
-# AudioToMidi
+# Stemidi
 
-A VST3 plugin (plus AU on macOS) that listens to an audio track, converts what it hears to MIDI, and
+A VST3 plugin (plus AU on macOS) that separates songs into stems, converts audio to MIDI, and
 plays those notes through any VST3 instrument you choose, all inside one insert slot. It works with Cubase
 and any other VST3 host.
 
-![AudioToMidi editor](docs/screenshot.png)
+![Stemidi editor](docs/screenshot.png)
 
 ## What it does
 
@@ -18,21 +18,63 @@ and any other VST3 host.
    - Record the notes while Cubase plays, then drag the result straight onto a Cubase track or export a `.mid` file.
    - You can also drop or choose an audio file to convert it offline.
 
+## Stem separation
+
+The **Stem Separation** tab splits a full mix into stems with Demucs v4 (hybrid transformer), then
+converts every stem to its own MIDI track with a detection mode that suits it:
+
+| Stem | Detection | MIDI channel |
+|---|---|---|
+| Vocals | Mono, C2-G6 | 1 |
+| Drums | Drums (kick 36, snare 38, hi-hat 42) | 10 |
+| Bass | Mono, B0-G4 | 1 |
+| Guitar (6-stem model) | Poly, up to 6 voices | 1 |
+| Piano (6-stem model) | Poly, up to 8 voices | 1 |
+| Other | Poly | 1 |
+
+Threshold, sensitivity, min length, dynamics and transpose from panel 1 apply to every stem.
+
+Two ways to feed it:
+
+- **Separate Audio File...** (or drop a WAV/AIFF/FLAC/MP3/OGG onto the tab). Stems are saved next to the
+  song in `<song> - stems/` as `Vocals.wav`, `Drums.wav`, ... plus `Vocals.mid`, `Drums.mid`, ... and
+  `All stems.mid` (one track per stem).
+- **Record track audio while Capture is on**, then turn on Capture, play the song once in Cubase from start to
+  end and press **Separate Recorded Audio**. The MIDI keeps the project position where the recording started.
+  Results go to `Documents/Stemidi Stems/`. Up to 10 minutes per take; a jump or loop ends the take.
+
+Each stem row has **MIDI** and **Audio** chips you drag straight onto Cubase tracks, and **View** loads the
+stem's notes into the MIDI Capture tab (to quantize, export or audition them through the hosted instrument).
+**Drag all MIDI** / **Drag all audio** drop every stem at once, one track each. Drop all parts at the same bar
+as the song so they stay in sync (or use Keep project position).
+
+Models: the 4-stem model (84 MB, best quality) or 6-stem model (55 MB, adds guitar and piano) downloads
+once on first use from Hugging Face into
+`~/Library/Application Support/Stemidi/Models` (macOS) or `%APPDATA%\Stemidi\Models` (Windows).
+Offline? Download `ggml-model-htdemucs-4s-f16.bin` or `ggml-model-htdemucs-6s-f16.bin` from
+https://huggingface.co/datasets/Retrobear/demucs.cpp and drop it onto the plug-in window.
+
+Separation runs on the CPU in the background (offline, not real time), using all but one core. Expect
+roughly 1-2x the song length on an Apple Silicon or modern 8-core PC, longer on older machines. Vocal and
+drum MIDI from a separated stem is much cleaner than from the full mix; chords in "Other" remain the hardest.
+
+![Stem separation tab](docs/screenshot-stems.png)
+
 ## Installing in Cubase
 
-| OS | Copy `AudioToMidi.vst3` to |
+| OS | Copy `Stemidi.vst3` to |
 |---|---|
 | Windows | `C:\Program Files\Common Files\VST3\` |
-| macOS | `/Library/Audio/Plug-Ins/VST3/` (and `AudioToMidi.component` to `/Library/Audio/Plug-Ins/Components/`) |
+| macOS | `/Library/Audio/Plug-Ins/VST3/` (and `Stemidi.component` to `/Library/Audio/Plug-Ins/Components/`) |
 
 Restart Cubase. If the plugin doesn't appear, open **Studio > VST Plug-in Manager**, click **Rescan**,
 and check the blocklist. On macOS, if Gatekeeper blocks an unsigned build, run
-`xattr -dr com.apple.quarantine /Library/Audio/Plug-Ins/VST3/AudioToMidi.vst3`.
+`xattr -dr com.apple.quarantine /Library/Audio/Plug-Ins/VST3/Stemidi.vst3`.
 
 ## Using it in Cubase
 
 ### Replace an audio track with a VST instrument (live)
-1. On the audio track, add **AudioToMidi** as an **Insert** effect (category *Analyzer*).
+1. On the audio track, add **Stemidi** as an **Insert** effect (category *Analyzer*).
 2. Pick a **Detection Mode** that matches the material: Mono for bass or vocal, Poly for piano or guitar chords, Drums for a drum loop.
 3. Click **Choose Instrument > Scan for plug-ins...**, run the scan once, close the scanner, then pick your
    instrument from the menu (for example HALion Sonic, Groove Agent or Retrologue). **Open Editor** shows its panel.
@@ -111,13 +153,13 @@ cmake --build build --config Release
 ```
 
 JUCE 8.0.4 is downloaded automatically, or placed in `./JUCE`. The VST3 is written to
-`build/AudioToMidi_artefacts/Release/VST3/`.
+`build/Stemidi_artefacts/Release/VST3/`.
 
 Add `-DA2M_BUILD_HOST_TEST=ON` to also build an end-to-end test. That test loads the built VST3 the way a DAW does, loads a
 test synth inside it, feeds a melody, and checks the MIDI timing and the instrument's pitch:
 
 ```
-build/A2MHostTest_artefacts/Release/A2MHostTest build/.../AudioToMidi.vst3 "build/.../A2M Test Synth.vst3"
+build/A2MHostTest_artefacts/Release/A2MHostTest build/.../Stemidi.vst3 "build/.../A2M Test Synth.vst3"
 ```
 
 The GitHub Actions workflow in `.github/workflows/build.yml` builds Windows and macOS (universal) binaries on every push. It
@@ -126,6 +168,11 @@ Tagging a commit `v1.0.0` publishes a release.
 
 ## License
 
-AudioToMidi's own source code is yours. It is built on [JUCE](https://juce.com), which is dual-licensed under
+Stem separation uses [demucs.cpp](https://github.com/sevagh/demucs.cpp) by Sevag H (MIT, vendored in
+`ThirdParty/demucs`), [Eigen](https://eigen.tuxfamily.org) (MPL2, headers only), and the Demucs v4 weights
+from Meta's [Demucs](https://github.com/facebookresearch/demucs) (MIT), converted by the demucs.cpp project.
+
+
+Stemidi's own source code is yours. It is built on [JUCE](https://juce.com), which is dual-licensed under
 AGPLv3 or a commercial JUCE license. If you distribute closed-source binaries, you need a JUCE license that covers it
 (JUCE offers a free Starter tier below a revenue limit). VST is a trademark of Steinberg Media Technologies GmbH.

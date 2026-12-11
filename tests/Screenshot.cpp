@@ -19,7 +19,31 @@ int main (int argc, char** argv)
     proc.setCapturedNotes (notes);
     proc.keyboardState.noteOn (1, 48, 1.0f); proc.keyboardState.noteOn (1, 63, 1.0f); proc.keyboardState.noteOn (1, 67, 1.0f);
 
+    // optional argv[3]: folder with separated stems (Drums.wav, ...) -> show the Stems tab
+    if (argc > 3)
+    {
+        const juce::File dir { juce::String (argv[3]) };
+        std::vector<StemInfo> list;
+        const char* names[] = { "vocals", "drums", "bass", "guitar", "piano", "other" };
+        int k = 0;
+        for (auto* n : names)
+        {
+            StemInfo si; si.name = n;
+            si.wavFile = dir.getChildFile (si.displayName() + ".wav");
+            if (! si.wavFile.existsAsFile()) continue;
+            juce::String label;
+            StemSeparator::settingsForStem (si.name, {}, label);
+            si.modeLabel = label;
+            si.channel = si.name == "drums" ? 10 : 1;
+            si.silent = si.name == "vocals" && dir.getChildFile ("Vocals.mid").existsAsFile() == false;
+            if (! si.silent) for (int i = 0; i < 40 + 37 * k; ++i) si.notes.push_back ({ 40 + i % 20, 100, i * 0.25, i * 0.25 + 0.2 });
+            list.push_back (std::move (si));
+            ++k;
+        }
+        proc.stems.setStems (std::move (list), dir, 120.0, 4, 4);
+    }
     std::unique_ptr<juce::AudioProcessorEditor> ed (proc.createEditor());
+    if (argc > 3) if (auto* e = dynamic_cast<AudioToMidiEditor*> (ed.get())) e->showStemsTab (true);
     juce::MessageManager::getInstance()->runDispatchLoopUntil (300);
     auto img = ed->createComponentSnapshot (ed->getLocalBounds(), true, 2.0f);
     juce::File out (juce::String (argc > 1 ? argv[1] : "screenshot.png"));

@@ -111,9 +111,9 @@ void MidiDragSource::mouseDrag (const juce::MouseEvent& e)
     if (proc.getCapturedNotes().empty()) return;
     dragging = true;
     const bool keep = keepProjectPosition ? keepProjectPosition() : false;
-    auto dir = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("AudioToMidi");
+    auto dir = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("Stemidi");
     dir.createDirectory();
-    auto f = dir.getChildFile ("AudioToMidi " + juce::Time::getCurrentTime().formatted ("%H-%M-%S") + ".mid");
+    auto f = dir.getChildFile ("Stemidi " + juce::Time::getCurrentTime().formatted ("%H-%M-%S") + ".mid");
     if (proc.writeMidiFile (f, ! keep).existsAsFile())
         juce::DragAndDropContainer::performExternalDragDropOfFiles ({ f.getFullPathName() }, false, this, [this] { dragging = false; });
     else
@@ -122,7 +122,7 @@ void MidiDragSource::mouseDrag (const juce::MouseEvent& e)
 
 //==============================================================================
 AudioToMidiEditor::AudioToMidiEditor (AudioToMidiProcessor& p)
-    : AudioProcessorEditor (&p), proc (p), dragSource (p), noteView (p),
+    : AudioProcessorEditor (&p), proc (p), dragSource (p), noteView (p), stemPanel (p),
       keyboard (p.keyboardState, juce::MidiKeyboardComponent::horizontalKeyboard)
 {
     setLookAndFeel (&lnf);
@@ -176,6 +176,24 @@ AudioToMidiEditor::AudioToMidiEditor (AudioToMidiProcessor& p)
     addAndMakeVisible (dragSource);
     addAndMakeVisible (noteView);
 
+    for (auto* t : { &captureTab, &stemsTab })
+    {
+        t->setClickingTogglesState (true);
+        t->setRadioGroupId (4711);
+        t->setColour (juce::TextButton::buttonColourId, Pal::panel);
+        t->setColour (juce::TextButton::buttonOnColourId, Pal::accent.withAlpha (0.25f));
+        t->setColour (juce::TextButton::textColourOffId, Pal::dim);
+        t->setColour (juce::TextButton::textColourOnId, Pal::accent);
+        addAndMakeVisible (*t);
+    }
+    captureTab.onClick = [this] { if (captureTab.getToggleState()) showStemsTab (false); };
+    stemsTab.onClick = [this] { if (stemsTab.getToggleState()) showStemsTab (true); };
+    addChildComponent (stemPanel);
+    stemPanel.onStatus = [this] (const juce::String& m) { setStatus (m); };
+    stemPanel.onViewNotes = [this] { showStemsTab (false); noteView.repaint(); dragSource.repaint(); };
+    stemPanel.keepProjectPosition = [this] { return keepPosition.getToggleState(); };
+    showStemsTab (false);
+
     keyboard.setAvailableRange (21, 108);
     keyboard.setKeyWidth (11.0f);
     keyboard.setColour (juce::MidiKeyboardComponent::keyDownOverlayColourId, Pal::accent);
@@ -189,7 +207,7 @@ AudioToMidiEditor::AudioToMidiEditor (AudioToMidiProcessor& p)
     proc.host.addChangeListener (this);
     updateInstrumentLabel();
     setStatus ("Latency " + juce::String (proc.getLatencySamples()) + " samples (compensated by Cubase).");
-    setSize (980, 640);
+    setSize (980, 700);
     startTimerHz (25);
 }
 
@@ -218,10 +236,10 @@ void AudioToMidiEditor::paint (juce::Graphics& g)
     auto title = getLocalBounds().removeFromTop (40).reduced (14, 0);
     g.setColour (Pal::text);
     g.setFont (juce::FontOptions (20.0f, juce::Font::bold));
-    g.drawText ("AudioToMidi", title, juce::Justification::centredLeft);
+    g.drawText ("Stemidi", title, juce::Justification::centredLeft);
     g.setColour (Pal::dim);
     g.setFont (juce::FontOptions (12.0f));
-    g.drawText ("audio to MIDI  |  play it through any VST3 instrument  |  " + juce::String (proc.getHostBpm(), 1) + " BPM"
+    g.drawText ("stems + audio to MIDI  |  play it through any VST3 instrument  |  " + juce::String (proc.getHostBpm(), 1) + " BPM"
                     + (proc.isHostPlaying() ? "  |  playing" : ""),
                 title, juce::Justification::centredRight);
 
@@ -237,7 +255,7 @@ void AudioToMidiEditor::paint (juce::Graphics& g)
     };
     drawPanel (detectArea, "1  Detect notes");
     drawPanel (instArea, "2  Replace with instrument");
-    drawPanel (capArea, "3  MIDI capture");
+    drawPanel (capArea, {});
 
     if (fileHover)
     {
@@ -309,7 +327,11 @@ void AudioToMidiEditor::resized()
     // capture panel
     {
         auto a = capArea.reduced (12);
-        a.removeFromTop (24);
+        auto tabs = a.removeFromTop (22).translated (0, -4);
+        captureTab.setBounds (tabs.removeFromLeft (150)); tabs.removeFromLeft (6);
+        stemsTab.setBounds (tabs.removeFromLeft (170));
+        a.removeFromTop (6);
+        stemPanel.setBounds (a);
         auto row = a.removeFromTop (28);
         recordButton.setBounds (row.removeFromLeft (210)); row.removeFromLeft (6);
         clearButton.setBounds (row.removeFromLeft (70)); row.removeFromLeft (6);
@@ -355,6 +377,16 @@ void AudioToMidiEditor::updateInstrumentLabel()
 
 void AudioToMidiEditor::setStatus (const juce::String& s) { status.setText (s, juce::dontSendNotification); }
 
+void AudioToMidiEditor::showStemsTab (bool stemsOn)
+{
+    stemsVisible = stemsOn;
+    (stemsOn ? stemsTab : captureTab).setToggleState (true, juce::dontSendNotification);
+    for (juce::Component* c : std::initializer_list<juce::Component*> { &recordButton, &clearButton, &analyseButton, &quantizeLabel, &quantizeBox,
+                                                                        &keepPosition, &exportButton, &dragSource, &noteView })
+        c->setVisible (! stemsOn);
+    stemPanel.setVisible (stemsOn);
+}
+
 void AudioToMidiEditor::showInstrumentMenu()
 {
     auto& known = proc.host.getKnownPlugins();
@@ -396,7 +428,7 @@ void AudioToMidiEditor::openScanner()
     struct ScanWindow : public juce::DocumentWindow
     {
         ScanWindow (InstrumentHost& h, std::function<void()> onClose)
-            : DocumentWindow ("AudioToMidi - Plug-in Scanner", Pal::panel, DocumentWindow::closeButton), host (h), closeCb (std::move (onClose))
+            : DocumentWindow ("Stemidi - Plug-in Scanner", Pal::panel, DocumentWindow::closeButton), host (h), closeCb (std::move (onClose))
         {
             auto deadMans = h.getSettingsFile().getFile().getSiblingFile ("RecentlyCrashedPluginsList");
             auto* list = new juce::PluginListComponent (h.getFormatManager(), h.getKnownPlugins(), deadMans, &h.getSettingsFile(), true);
@@ -446,7 +478,7 @@ void AudioToMidiEditor::exportMidi()
     proc.drainCapture();
     if (proc.getCapturedNotes().empty()) { setStatus ("Nothing to export yet."); return; }
     chooser = std::make_unique<juce::FileChooser> ("Export MIDI file",
-                                                   juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile ("AudioToMidi.mid"),
+                                                   juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile ("Stemidi.mid"),
                                                    "*.mid");
     chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::warnAboutOverwriting,
                           [this] (const juce::FileChooser& fc)
@@ -483,7 +515,7 @@ void AudioToMidiEditor::startFileAnalysis (const juce::File& f)
 bool AudioToMidiEditor::isInterestedInFileDrag (const juce::StringArray& files)
 {
     for (auto& f : files)
-        if (juce::File (f).hasFileExtension ("wav;aif;aiff;flac;mp3;ogg")) return true;
+        if (juce::File (f).hasFileExtension ("wav;aif;aiff;flac;mp3;ogg;m4a") || StemSeparator::isModelFileName (juce::File (f))) return true;
     return false;
 }
 
@@ -491,6 +523,22 @@ void AudioToMidiEditor::filesDropped (const juce::StringArray& files, int, int)
 {
     fileHover = false;
     repaint();
-    for (auto& f : files)
-        if (juce::File (f).hasFileExtension ("wav;aif;aiff;flac;mp3;ogg")) { startFileAnalysis (juce::File (f)); break; }
+    for (auto& path : files)
+    {
+        const juce::File f (path);
+        if (StemSeparator::isModelFileName (f))
+        {
+            const auto err = StemSeparator::installModelFile (f);
+            setStatus (err.isEmpty() ? "Separation model installed: " + f.getFileName() : err);
+            return;
+        }
+    }
+    for (auto& path : files)
+    {
+        const juce::File f (path);
+        if (! f.hasFileExtension ("wav;aif;aiff;flac;mp3;ogg;m4a")) continue;
+        if (stemsVisible) stemPanel.separateFile (f);
+        else startFileAnalysis (f);
+        break;
+    }
 }

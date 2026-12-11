@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(AudioToMidi VERSION 1.0.0 LANGUAGES C CXX)
+project(Stemidi VERSION 1.1.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -16,17 +16,40 @@ else()
   FetchContent_MakeAvailable(JUCE)
 endif()
 
+# Eigen (header-only, MPL2) for the Demucs stem separator. Only headers are used; its CMake project is not built.
+include(FetchContent)
+set(A2M_EIGEN_COMMIT dd8c71e62852b2fe429edb6682ac91fd1c578a26)
+FetchContent_Declare(eigen
+  URL https://gitlab.com/libeigen/eigen/-/archive/${A2M_EIGEN_COMMIT}/eigen-${A2M_EIGEN_COMMIT}.tar.gz
+  SOURCE_SUBDIR do-not-add-eigen-cmake)
+FetchContent_MakeAvailable(eigen)
+
+# Demucs v4 inference (demucs.cpp by Sevag H, MIT) + our wrapper, built with optimisation even in Debug.
+file(GLOB A2M_DEMUCS_SOURCES CONFIGURE_DEPENDS ThirdParty/demucs/*.cpp)
+add_library(a2m_demucs STATIC ${A2M_DEMUCS_SOURCES} Source/stems/Demucs.cpp)
+target_include_directories(a2m_demucs PRIVATE ${eigen_SOURCE_DIR} ThirdParty/demucs)
+target_compile_features(a2m_demucs PUBLIC cxx_std_17)
+target_compile_definitions(a2m_demucs PRIVATE EIGEN_MPL2_ONLY _USE_MATH_DEFINES NOMINMAX)
+set_target_properties(a2m_demucs PROPERTIES POSITION_INDEPENDENT_CODE ON)
+if(MSVC)
+  target_compile_options(a2m_demucs PRIVATE /O2 /fp:fast /bigobj /EHsc /wd4244 /wd4267 /wd4305)
+else()
+  target_compile_options(a2m_demucs PRIVATE -O3 -fno-math-errno -fno-signed-zeros -freciprocal-math -fno-trapping-math -w)
+endif()
+find_package(Threads REQUIRED)
+target_link_libraries(a2m_demucs PUBLIC Threads::Threads)
+
 set(A2M_FORMATS VST3 Standalone)
 if(APPLE)
   list(APPEND A2M_FORMATS AU)
 endif()
 
-juce_add_plugin(AudioToMidi
+juce_add_plugin(Stemidi
   COMPANY_NAME "LU SIMMO LLC"
-  BUNDLE_ID "com.lusimmo.audiotomidi"
+  BUNDLE_ID "com.lusimmo.stemidi"
   PLUGIN_MANUFACTURER_CODE Lusm
-  PLUGIN_CODE A2Md
-  PRODUCT_NAME "AudioToMidi"
+  PLUGIN_CODE Stmd
+  PRODUCT_NAME "Stemidi"
   FORMATS ${A2M_FORMATS}
   IS_SYNTH FALSE
   NEEDS_MIDI_INPUT FALSE
@@ -37,14 +60,16 @@ juce_add_plugin(AudioToMidi
   AU_MAIN_TYPE kAudioUnitType_Effect
   COPY_PLUGIN_AFTER_BUILD FALSE)
 
-juce_generate_juce_header(AudioToMidi)
+juce_generate_juce_header(Stemidi)
 
-target_sources(AudioToMidi PRIVATE
+target_sources(Stemidi PRIVATE
   Source/PluginProcessor.cpp
   Source/PluginEditor.cpp
+  Source/StemPanel.cpp
+  Source/stems/StemSeparator.cpp
   Source/InstrumentHost.cpp)
 
-target_compile_definitions(AudioToMidi PUBLIC
+target_compile_definitions(Stemidi PUBLIC
   JUCE_WEB_BROWSER=0
   JUCE_USE_CURL=0
   JUCE_VST3_CAN_REPLACE_VST2=0
@@ -55,8 +80,8 @@ target_compile_definitions(AudioToMidi PUBLIC
   JUCE_USE_FLAC=1
   JUCE_USE_OGGVORBIS=1)
 
-target_link_libraries(AudioToMidi
-  PRIVATE juce::juce_audio_utils juce::juce_audio_processors
+target_link_libraries(Stemidi
+  PRIVATE juce::juce_audio_utils juce::juce_audio_processors a2m_demucs
   PUBLIC juce::juce_recommended_config_flags juce::juce_recommended_lto_flags juce::juce_recommended_warning_flags)
 
 # Offline accuracy test for the detector (no JUCE needed)
@@ -88,8 +113,19 @@ option(A2M_BUILD_SCREENSHOT "Build the editor screenshot tool" OFF)
 if(A2M_BUILD_SCREENSHOT)
   juce_add_console_app(A2MScreenshot PRODUCT_NAME "A2MScreenshot")
   juce_generate_juce_header(A2MScreenshot)
-  target_sources(A2MScreenshot PRIVATE tests/Screenshot.cpp Source/PluginProcessor.cpp Source/PluginEditor.cpp Source/InstrumentHost.cpp)
+  target_sources(A2MScreenshot PRIVATE tests/Screenshot.cpp Source/PluginProcessor.cpp Source/PluginEditor.cpp Source/StemPanel.cpp
+    Source/stems/StemSeparator.cpp Source/InstrumentHost.cpp)
   target_compile_definitions(A2MScreenshot PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_PLUGINHOST_VST3=1 JUCE_MODAL_LOOPS_PERMITTED=1
-    JucePlugin_Name="AudioToMidi" JUCE_USE_MP3AUDIOFORMAT=1 JUCE_USE_FLAC=1 JUCE_USE_OGGVORBIS=1)
-  target_link_libraries(A2MScreenshot PRIVATE juce::juce_audio_utils juce::juce_audio_processors PUBLIC juce::juce_recommended_config_flags)
+    JucePlugin_Name="Stemidi" JUCE_USE_MP3AUDIOFORMAT=1 JUCE_USE_FLAC=1 JUCE_USE_OGGVORBIS=1)
+  target_link_libraries(A2MScreenshot PRIVATE juce::juce_audio_utils juce::juce_audio_processors a2m_demucs PUBLIC juce::juce_recommended_config_flags)
+endif()
+
+# Stem separation test: separate a file, write stems + MIDI (needs a model file, see README)
+option(A2M_BUILD_STEM_TEST "Build the stem separation test" OFF)
+if(A2M_BUILD_STEM_TEST)
+  juce_add_console_app(A2MStemTest PRODUCT_NAME "A2MStemTest")
+  juce_generate_juce_header(A2MStemTest)
+  target_sources(A2MStemTest PRIVATE tests/StemTest.cpp Source/stems/StemSeparator.cpp)
+  target_compile_definitions(A2MStemTest PRIVATE JUCE_MODAL_LOOPS_PERMITTED=1 JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_USE_MP3AUDIOFORMAT=1 JUCE_USE_FLAC=1 JUCE_USE_OGGVORBIS=1)
+  target_link_libraries(A2MStemTest PRIVATE juce::juce_audio_utils a2m_demucs PUBLIC juce::juce_recommended_config_flags)
 endif()

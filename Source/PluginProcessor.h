@@ -1,18 +1,12 @@
 #pragma once
 #include <JuceHeader.h>
 #include "dsp/Analyzer.h"
+#include "NoteTools.h"
 #include "InstrumentHost.h"
+#include "stems/StemSeparator.h"
 
-// A captured note on the host timeline (quarter notes from the project start).
-struct CapturedNote
-{
-    int note = 60;
-    int velocity = 100;
-    double startPpq = 0.0;
-    double endPpq = 0.0;
-};
-
-class AudioToMidiProcessor : public juce::AudioProcessor
+class AudioToMidiProcessor : public juce::AudioProcessor,
+                             private juce::ChangeListener
 {
 public:
     AudioToMidiProcessor();
@@ -63,6 +57,21 @@ public:
     void analyseFile (const juce::File& file, std::function<void (juce::String)> onDone);
     bool isAnalysingFile() const noexcept { return fileJobRunning.load(); }
 
+    // Stem separation
+    StemSeparator stems;
+    a2m::Settings getDetectionSettings() const { return readSettings(); }
+    int getTranspose() const;
+    double getQuantizeGrid() const;
+    juce::String separateFile (const juce::File& file, StemSeparator::Model model);   // message thread
+    juce::String separateRecordedAudio (StemSeparator::Model model);                  // message thread
+
+    // Records the track's audio while "Capture" is on and Cubase plays, for stem separation.
+    void setRecordAudioForStems (bool shouldRecord);   // message thread (allocates)
+    bool isRecordingAudioForStems() const noexcept { return stemRecArmed.load(); }
+    double getRecordedAudioSeconds() const noexcept { return stemRecSr > 0.0 ? stemRecLen.load() / stemRecSr : 0.0; }
+    void clearRecordedAudio();
+    static juce::File getStemsRootFolder();
+
     static juce::StringArray modeNames() { return { "Mono (melody / bass / vocal)", "Poly (chords)", "Drums" }; }
     static juce::StringArray quantizeNames() { return { "Off", "1/4", "1/8", "1/16", "1/32", "1/8 T", "1/16 T" }; }
     static double quantizeGrid (int index); // in quarter notes, 0 = off
@@ -100,6 +109,17 @@ private:
     std::vector<float> monoBuf;
 
     juce::AudioFormatManager audioFormats;
+
+    // stem audio recording (audio thread writes under stemRecLock.tryEnter)
+    juce::SpinLock stemRecLock;
+    juce::AudioBuffer<float> stemRecBuffer;
+    std::atomic<bool> stemRecArmed { false };
+    std::atomic<int> stemRecLen { 0 };
+    double stemRecSr = 0.0, stemRecStartPpq = 0.0, stemRecNextPpq = -1.0;
+    void changeListenerCallback (juce::ChangeBroadcaster*) override; // stems finished -> refresh saved state
+    juce::CriticalSection stemsStateLock;
+    std::unique_ptr<juce::XmlElement> stemsState;
+    void recordStemAudio (const juce::AudioBuffer<float>& in, int numIn, int n, bool playing, double ppqStart, double bpm);
 
     std::atomic<float>* pMode = nullptr; std::atomic<float>* pThreshold = nullptr; std::atomic<float>* pSens = nullptr;
     std::atomic<float>* pLow = nullptr; std::atomic<float>* pHigh = nullptr; std::atomic<float>* pTranspose = nullptr;

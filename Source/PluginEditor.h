@@ -1,6 +1,7 @@
 #pragma once
 #include <JuceHeader.h>
 #include "PluginProcessor.h"
+#include "StemPanel.h"
 
 //==============================================================================
 class A2MLookAndFeel : public juce::LookAndFeel_V4
@@ -53,6 +54,7 @@ public:
     void filesDropped (const juce::StringArray& files, int x, int y) override;
     void fileDragEnter (const juce::StringArray&, int, int) override { fileHover = true; repaint(); }
     void fileDragExit (const juce::StringArray&) override { fileHover = false; repaint(); }
+    void showStemsTab (bool);
 
 private:
     void timerCallback() override;
@@ -103,6 +105,11 @@ private:
     juce::Label quantizeLabel;
     MidiDragSource dragSource;
     NoteView noteView;
+
+    // tabs inside panel 3
+    juce::TextButton captureTab { "3  MIDI CAPTURE" }, stemsTab { "4  STEM SEPARATION" };
+    StemPanel stemPanel;
+    bool stemsVisible = false;
 
     juce::MidiKeyboardComponent keyboard;
     juce::Label status;
