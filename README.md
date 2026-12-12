@@ -209,13 +209,15 @@ Tagging a commit `v1.0.0` publishes a release.
 
 ## License
 
-Stem separation uses [demucs.cpp](https://github.com/sevagh/demucs.cpp) by Sevag H (MIT, vendored in
-`ThirdParty/demucs`), [Eigen](https://eigen.tuxfamily.org) (MPL2, headers only), and the Demucs v4 weights
-from Meta's [Demucs](https://github.com/facebookresearch/demucs) (MIT), converted by the demucs.cpp project.
-Drum splitting uses the [DrumSep](https://github.com/inagoy/drumsep) model by Iñaki Goyeneche (MIT), converted for
-demucs.cpp and published in this repository's `models-v1` release.
+Copyright (C) 2026 LU SIMMO LLC.
 
+Stemidi is free software: you can redistribute it and/or modify it under the terms of the
+[GNU Affero General Public License version 3](LICENSE) as published by the Free Software Foundation.
+It is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied
+warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See `LICENSE` for details.
 
-Stemidi's own source code is yours. It is built on [JUCE](https://juce.com), which is dual-licensed under
-AGPLv3 or a commercial JUCE license. If you distribute closed-source binaries, you need a JUCE license that covers it
-(JUCE offers a free Starter tier below a revenue limit). VST is a trademark of Steinberg Media Technologies GmbH.
+Stemidi is built with JUCE (AGPLv3 / commercial) and the VST3 SDK (GPLv3 / Steinberg licence). Stem separation uses
+[demucs.cpp](https://github.com/sevagh/demucs.cpp) by Sevag H (MIT), [Eigen](https://eigen.tuxfamily.org) (MPL2),
+the Demucs v4 weights from Meta's [Demucs](https://github.com/facebookresearch/demucs) (MIT), and the
+[DrumSep](https://github.com/inagoy/drumsep) model by Iñaki Goyeneche (MIT). See
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for the full list.

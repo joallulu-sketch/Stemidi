@@ -85,7 +85,7 @@ jobs:
           cp -R "$plug" dist/
           au=$(find build -type d -name "Stemidi.component" | head -n 1 || true)
           if [ -n "$au" ]; then cp -R "$au" dist/; fi
-          cp README.md "Stemidi Tutorial.md" dist/
+          cp README.md "Stemidi Tutorial.md" LICENSE THIRD_PARTY_NOTICES.md dist/
 
       - uses: actions/upload-artifact@v4
         with:
