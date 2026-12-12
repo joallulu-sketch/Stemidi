@@ -4,6 +4,8 @@ A VST3 plugin (plus AU on macOS) that separates songs into stems, converts audio
 plays those notes through any VST3 instrument you choose, all inside one insert slot. It works with Cubase
 and any other VST3 host.
 
+New to Stemidi? Start with the step-by-step [Stemidi Tutorial](Stemidi%20Tutorial.md).
+
 ![Stemidi editor](docs/screenshot.png)
 
 ## What it does
