@@ -37,7 +37,7 @@ using WindowRunner = std::function<void (const float* window, std::vector<float>
 // 44.1 kHz mono -> 22.05 kHz (half-band low-pass, 63 taps)
 inline std::vector<float> downsample44k (const float* x, int n)
 {
-    constexpr int taps = 63, mid = taps / 2;
+    static constexpr int taps = 63, mid = taps / 2;
     static const std::vector<float> h = []
     {
         std::vector<float> c ((size_t) taps);
