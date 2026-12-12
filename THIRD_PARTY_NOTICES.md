@@ -12,8 +12,12 @@ version 3 (see `LICENSE`). It includes or uses the following third-party compone
 | [Eigen](https://eigen.tuxfamily.org) | Linear algebra for the separation engine (headers only) | MPL 2.0 |
 | [Demucs v4](https://github.com/facebookresearch/demucs) model weights by Meta, converted by the demucs.cpp project | 4-stem and 6-stem separation models (downloaded on first use) | MIT |
 | [DrumSep](https://github.com/inagoy/drumsep) model by Iñaki Goyeneche, converted for demucs.cpp | Drum split into kick, snare, toms and cymbals (downloaded on first use) | MIT (`DRUMSEP-LICENSE.txt` in the `models-v1` release) |
+| [ONNX Runtime 1.32](https://github.com/microsoft/onnxruntime) by Microsoft (C API headers vendored in `ThirdParty/onnxruntime`) | Runs the vocal and chord models; the library is downloaded on first use from Microsoft's GitHub release | MIT (`ThirdParty/onnxruntime/LICENSE`) |
+| [UVR-MDX-NET Karaoke 2](https://github.com/TRvlvr/model_repo/releases/tag/all_public_uvr_models) from [Ultimate Vocal Remover](https://github.com/Anjok07/ultimatevocalremovergui) by Anjok07 and aufr33 | Lead / backing vocal split (downloaded on first use) | MIT; credit to the UVR team |
+| [Basic Pitch](https://github.com/spotify/basic-pitch) by Spotify (model `nmp.onnx`, built into the plug-in; note creation ported to C++) | Polyphonic transcription (chord model) | Apache 2.0 (`ThirdParty/basic-pitch/LICENSE`, `NOTICE`) |
 
-The model files are not part of the plug-in binaries; Stemidi downloads them on first use.
+The separation and vocal model files and the ONNX Runtime library are not part of the plug-in binaries; Stemidi
+downloads them on first use. The 230 KB Basic Pitch model is embedded in the plug-in.
 
 ## Why AGPLv3
 

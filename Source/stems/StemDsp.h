@@ -198,8 +198,11 @@ struct NoteSpan { double startSec, endSec; int note; };
 
 // Keeps the harmonics of the detected notes (and everything below 20 Hz above the fundamental
 // band edge) and turns the rest down: for monophonic parts such as bass.
+// Chords work too (every sounding note's harmonics are kept). `keepAttackSec` leaves the first moments of each
+// note untouched so picking, hammer and breath attacks survive.
 inline void harmonicMask (StereoStem& s, const std::vector<NoteSpan>& notes, double sr, float strength,
-                          const std::atomic<bool>& cancel)
+                          const std::atomic<bool>& cancel, double keepAttackSec = 0.0, bool silenceGaps = false,
+                          double widthCents = 60.0)
 {
     if (notes.empty()) return;
     Stft st (4096);
@@ -217,21 +220,22 @@ inline void harmonicMask (StereoStem& s, const std::vector<NoteSpan>& notes, dou
         const double centre = (start + N * 0.5) / sr;
         while (ni < notes.size() && notes[ni].endSec < centre - 0.1) ++ni;
         std::fill (mask.begin(), mask.end(), floorG);
-        bool any = false;
+        bool any = false, attack = false;
         for (size_t j = ni; j < notes.size() && notes[j].startSec < centre + 0.06; ++j)
         {
             if (notes[j].endSec + 0.08 < centre) continue;
             any = true;
+            if (keepAttackSec > 0.0 && centre >= notes[j].startSec - 0.01 && centre <= notes[j].startSec + keepAttackSec) attack = true;
             const double f0 = 440.0 * std::pow (2.0, (notes[j].note - 69) / 12.0);
             for (int h = 1; h * f0 < sr * 0.5; ++h)
             {
                 const double fh = h * f0;
-                const double bw = std::max (2.5 * sr / N, fh * 0.035); // +-60 cents or 2.5 bins
+                const double bw = std::max ((silenceGaps ? 1.5 : 2.5) * sr / N, fh * (std::pow (2.0, widthCents / 1200.0) - 1.0)); // +-cents or bins
                 const int b0 = std::max (0, (int) std::floor ((fh - bw) * N / sr)), b1 = std::min (N / 2, (int) std::ceil ((fh + bw) * N / sr));
                 for (int b = b0; b <= b1; ++b) mask[(size_t) b] = 1.0f;
             }
         }
-        if (! any) std::fill (mask.begin(), mask.end(), 1.0f); // outside notes the activity gate decides
+        if (attack || (! any && ! silenceGaps)) std::fill (mask.begin(), mask.end(), 1.0f); // outside notes the activity gate decides
         for (int c = 0; c < 2; ++c)
         {
             const auto& x = c == 0 ? s.l : s.r;

@@ -8,8 +8,8 @@
 
 struct StemInfo
 {
-    juce::String name;          // vocals, drums, kick, snare, toms, cymbals, bass, guitar, piano, other
-    juce::String parent;        // "drums" for drum pieces
+    juce::String name;          // vocals, lead vocals, harmonies, ad-libs, drums, kick, snare, toms, cymbals, bass, guitar, piano, other
+    juce::String parent;        // "drums" for drum pieces, "vocals" for lead / harmonies / ad-libs
     juce::File wavFile, midiFile, rebuiltFile;
     std::vector<CapturedNote> notes;
     int channel = 1;
@@ -18,6 +18,8 @@ struct StemInfo
 
     juce::String displayName() const { return name.substring (0, 1).toUpperCase() + name.substring (1); }
     bool isDrumPiece() const { return parent == "drums"; }
+    bool isVocalPart() const { return parent == "vocals"; }
+    bool isPart() const { return parent.isNotEmpty(); }
 };
 
 struct TempoInfo
@@ -57,6 +59,9 @@ public:
         float cleanup = 0.6f;          // 0 = off, 1 = strongest spill removal
         int cpuUse = 1;                // 0 = light (2 cores), 1 = balanced (half the cores), 2 = fastest
         bool rebuildDrums = true;      // re-trigger the cleanest real hits (spill-free drum pieces)
+        bool splitVocals = true;       // lead vocals / harmonies / ad-libs (UVR Karaoke 2 model)
+        bool chordModel = true;        // Basic Pitch for chords (piano, guitar, other, harmonies)
+        bool rebuildInstruments = false; // extra "Rebuilt <stem>.wav" made only of its own notes' harmonics (small gain, costs time)
     };
 
     StemSeparator();
@@ -105,6 +110,7 @@ public:
 private:
     void run() override;
     juce::String downloadModel (Model);
+    juce::String downloadFile (const juce::URL&, juce::int64 expected, const juce::File& dest, const juce::String& label);
     void setStage (const juce::String&);
 
     Request req, lastRequest;

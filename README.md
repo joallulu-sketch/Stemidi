@@ -6,7 +6,10 @@ and any other VST3 host.
 
 New to Stemidi? Start with the step-by-step [Stemidi Tutorial](Stemidi%20Tutorial.md).
 
-![Stemidi editor](docs/screenshot.png)
+![Stemidi boombox editor](docs/screenshot-boombox.png)
+
+The editor is styled as a black-and-gold 80s boombox: the gold knobs, piano-key transport (REC, PLAY, STOP,
+EJECT), switches, VU meters and tuning dial are all working controls. Drag the corner to resize; everything scales.
 
 ## What it does
 
@@ -16,7 +19,10 @@ New to Stemidi? Start with the step-by-step [Stemidi Tutorial](Stemidi%20Tutoria
    - **Drums**: kick, snare and hi-hat hits, mapped to GM notes 36, 38 and 42.
 2. **Replace with an instrument.** Load any VST3 instrument (or AU on macOS) inside the plugin. The detected
    notes play it in time with the track, and the *Instrument Mix* knob blends or fully replaces the original audio.
-3. **Capture MIDI.**
+3. **Sampler and previews.** The **Sampler** tab turns any dropped audio (one note or several) into a playable
+   instrument. Detected notes, the on-screen keyboard, a stem's **Play** button and **Rebuild...** can use it
+   instead of a VST3 instrument. Every replacement can be auditioned inside Stemidi before rendering.
+4. **Capture MIDI.**
    - Record the notes while Cubase plays, then drag the result straight onto a Cubase track or export a `.mid` file.
    - You can also drop or choose an audio file to convert it offline.
 
@@ -28,12 +34,13 @@ converts every stem to its own MIDI track with a detection mode that suits it:
 | Stem | Detection | MIDI channel |
 |---|---|---|
 | Vocals | Mono, C2-G6 | 1 |
+| Vocals: Lead vocals / Harmonies / Ad-libs (Split vocals) | Mono / chord model / Mono | 1 / 2 / 3 |
 | Drums | all drum pieces combined | 10 |
 | Drums: Kick / Snare / Toms / Cymbals | own hit detector per piece; toms split into high 50 / mid 47 / floor 43, cymbals into closed hat 42 / open hat 46 / crash 49 / ride 51 | 10 |
 | Bass | Mono, B0-G4 | 1 |
-| Guitar (6-stem model) | Poly, up to 6 voices | 1 |
-| Piano (6-stem model) | Poly, up to 8 voices | 1 |
-| Other | Poly | 1 |
+| Guitar (6-stem model) | Chord model (Basic Pitch), or Poly | 1 |
+| Piano (6-stem model) | Chord model (Basic Pitch), or Poly | 1 |
+| Other (synths, brass, strings, organ...) | Chord model (Basic Pitch), or Poly | 1 |
 
 Threshold, sensitivity, min length, dynamics and transpose from panel 1 apply to every stem.
 
@@ -51,17 +58,51 @@ re-process in seconds because the separation is cached. Turn the option off to k
 **Split drums** runs a second model (DrumSep, 167 MB, downloads once) on the drum stem and writes
 `Drums - Kick.wav`, `Drums - Snare.wav`, `Drums - Toms.wav`, `Drums - Cymbals.wav`, each with its own MIDI.
 
+### Lead vocals, harmonies and ad-libs
+
+**Split vocals** runs UVR-MDX-NET Karaoke 2 (Ultimate Vocal Remover, MIT) on the vocal stem to separate the lead
+vocal from the backing vocals. Each backing phrase is then classified by when it is sung: phrases that overlap
+the lead are **Harmonies**, phrases in the gaps are **Ad-libs**. On a MedleyDB test song (lead plus two backing
+singers) the lead stem reached 14.9 dB SDR and the backing 1.9 dB, against -13.6 dB for the plain vocal stem.
+
+### Chord model
+
+**Chord model** transcribes piano, guitar, other and harmonies with Spotify's Basic Pitch (ICASSP 2022,
+Apache-2.0, built in). Note F1 on BabySlakh stems (onset within 50 ms): piano 0.79 vs 0.52 for the live
+detector, guitar 0.63 vs 0.42, brass 0.42 vs 0.22, reed 0.32 vs 0.14. Bass and lead lines keep the YIN detector
+(bass 0.67 vs 0.64). Sustained strings and pads remain hard for both (turn the option off to compare).
+
+Both features use ONNX Runtime 1.32 (MIT, Microsoft), downloaded once from Microsoft's GitHub release
+(39 MB on macOS, 97 MB on Windows) together with the 53 MB vocal model. They need an Apple silicon Mac or 64-bit
+Windows/Linux; on Intel Macs (or Cubase under Rosetta) Stemidi skips them and works as before.
+
+### Into the project without dragging
+
+- **Double-click an Audio or Rebuilt chip**, or press **Drop all audio into project**: Stemidi copies the stems
+  as Steinberg Clipboard VST-XML regions (one track each, with their project position and colour). Click the
+  Cubase Project window and press Cmd+V / Ctrl+V.
+- **Double-click a MIDI chip**, or press **Drop all MIDI into project**: VST-XML has no MIDI parts, so Stemidi
+  writes one multi-track MIDI file at absolute project positions, copies its path and explains the
+  *File > Import > MIDI File* step (answer *No* to "new project").
+- **Chords to chord track** recognises the chords the instruments play (major, minor, 7, maj7, m7, sus2, sus4,
+  dim, aug, with inversions from the bass) and copies them as VST-XML chord events for Cubase's chord track.
+
 ### Spill removal and rebuilt instruments
 
 - **Clean up spill** (0-100 %) turns down the parts of each stem that are only a faint share of the sound at
   that moment (leakage from a louder instrument), then gates each stem where it isn't playing. Content a stem
   genuinely shares with another stem is left alone, so instruments are not thinned out.
+- **Note-guided clean-up** (bass, piano, guitar, other): after transcription each instrument stem keeps the
+  harmonics of its own notes and turns the rest down, leaving each note's attack untouched. This trims bleed
+  by about 0.5-1 dB in our measurements; the separation itself is the limit, so for fully standalone parts use
+  Rebuild with an instrument or the Sampler (below), which replays every note and chord from the MIDI.
 - **Rebuild drums from their own hits** picks the cleanest, fullest real hit of every drum and re-triggers it
   at each detected hit with the original dynamics: drum stems with no spill at all, still sounding like the
   original kit. They appear as `Rebuilt Kick.wav`, ... and on each row's **Rebuilt** chip.
 - **Rebuild... > Play it through (instrument)** renders any stem's MIDI through the instrument loaded in panel 2
-  (with its current preset or kit) into `Rebuilt <Stem> (<Instrument>).wav`, on the same timeline as the stems.
-  Groove Agent SE (drums) and HALion Sonic (bass, keys, strings) that come with Cubase give natural results.
+  (with its current preset or kit), or through the Sampler, into `Rebuilt <Stem> (<Instrument>).wav`, on the same
+  timeline as the stems. Groove Agent SE (drums) and HALion Sonic (bass, keys, brass, synths, strings) that come
+  with Cubase give natural results. Press a row's **Play** button first to audition the sound.
 
 ### Light on the CPU
 
@@ -77,7 +118,7 @@ Two ways to feed it:
 - **Separate Audio File...** (or drop a WAV/AIFF/FLAC/MP3/OGG onto the tab). Stems are saved next to the
   song in `<song> - stems/` as `Vocals.wav`, `Drums.wav`, ... plus `Vocals.mid`, `Drums.mid`, ... and
   `All stems.mid` (one track per stem).
-- **Record track audio while Capture is on**, then turn on Capture, play the song once in Cubase from start to
+- **Record track audio during Capture**, then turn on Capture, play the song once in Cubase from start to
   end and press **Separate Recorded Audio**. The MIDI keeps the project position where the recording started.
   Results go to `Documents/Stemidi Stems/`. Up to 10 minutes per take; a jump or loop ends the take.
 

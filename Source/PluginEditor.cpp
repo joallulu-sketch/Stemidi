@@ -1,67 +1,21 @@
 #include "PluginEditor.h"
+#include "ProjectDrop.h"
 
-namespace Pal
-{
-    const juce::Colour bg (0xff15171c), panel (0xff1f232b), panelEdge (0xff2c313b), text (0xffe6e8ec),
-                       dim (0xff9aa1ad), accent (0xff3fb6a8), accent2 (0xfff2a33a), rec (0xffe5484d);
-}
-
-//==============================================================================
-A2MLookAndFeel::A2MLookAndFeel()
-{
-    setColour (juce::ResizableWindow::backgroundColourId, Pal::bg);
-    setColour (juce::Label::textColourId, Pal::text);
-    setColour (juce::Slider::textBoxTextColourId, Pal::text);
-    setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
-    setColour (juce::Slider::rotarySliderFillColourId, Pal::accent);
-    setColour (juce::Slider::rotarySliderOutlineColourId, Pal::panelEdge);
-    setColour (juce::TextButton::buttonColourId, Pal::panelEdge);
-    setColour (juce::TextButton::textColourOffId, Pal::text);
-    setColour (juce::ComboBox::backgroundColourId, Pal::panelEdge);
-    setColour (juce::ComboBox::outlineColourId, Pal::panelEdge);
-    setColour (juce::ComboBox::textColourId, Pal::text);
-    setColour (juce::PopupMenu::backgroundColourId, Pal::panel);
-    setColour (juce::PopupMenu::highlightedBackgroundColourId, Pal::accent.withAlpha (0.35f));
-    setColour (juce::ToggleButton::textColourId, Pal::text);
-    setColour (juce::ToggleButton::tickColourId, Pal::accent);
-}
-
-void A2MLookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y, int w, int h, float pos, float start, float end, juce::Slider& s)
-{
-    const auto b = juce::Rectangle<int> (x, y, w, h).toFloat().reduced (4.0f);
-    const float r = juce::jmin (b.getWidth(), b.getHeight()) * 0.5f;
-    const auto c = b.getCentre();
-    const float angle = start + pos * (end - start);
-    juce::Path track, value;
-    track.addCentredArc (c.x, c.y, r - 3, r - 3, 0, start, end, true);
-    value.addCentredArc (c.x, c.y, r - 3, r - 3, 0, start, angle, true);
-    g.setColour (s.findColour (juce::Slider::rotarySliderOutlineColourId));
-    g.strokePath (track, juce::PathStrokeType (4.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-    g.setColour (s.findColour (juce::Slider::rotarySliderFillColourId));
-    g.strokePath (value, juce::PathStrokeType (4.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-    g.setColour (Pal::text);
-    const juce::Point<float> tip (c.x + (r - 9) * std::sin (angle), c.y - (r - 9) * std::cos (angle));
-    g.drawLine ({ c, tip }, 2.0f);
-}
-
-juce::Font A2MLookAndFeel::getLabelFont (juce::Label& l)
-{
-    return juce::Font (juce::FontOptions (l.getFont().getHeight()));
-}
+using namespace Theme;
 
 //==============================================================================
 void NoteView::paint (juce::Graphics& g)
 {
     auto b = getLocalBounds().toFloat();
-    g.setColour (Pal::bg);
-    g.fillRoundedRectangle (b, 4.0f);
+    drawLcd (g, b);
+    b = b.reduced (6.0f);
     const auto& notes = proc.getCapturedNotes();
     if (notes.empty())
     {
-        g.setColour (Pal::dim);
-        g.setFont (juce::FontOptions (13.0f));
-        g.drawFittedText ("No MIDI captured yet.\nTurn on Capture and play your Cubase project, or drop an audio file here.",
-                          getLocalBounds().reduced (10), juce::Justification::centred, 3);
+        g.setColour (lcdText.withAlpha (0.8f));
+        g.setFont (font (13.0f, false));
+        g.drawFittedText ("NO MIDI CAPTURED YET\nPress REC and play your Cubase project, or drop an audio file here.",
+                          getLocalBounds().reduced (12), juce::Justification::centred, 3);
         return;
     }
     double t0 = notes.front().startPpq, t1 = notes.front().endPpq;
@@ -74,7 +28,7 @@ void NoteView::paint (juce::Graphics& g)
     const float rowH = b.getHeight() / (float) (hi - lo + 1);
     auto xOf = [&] (double t) { return b.getX() + (float) ((t - t0) / (t1 - t0)) * b.getWidth(); };
 
-    g.setColour (Pal::panelEdge);
+    g.setColour (lcdDim.withAlpha (0.7f));
     for (double t = t0; t <= t1; t += barLen) g.drawVerticalLine ((int) xOf (t), b.getY(), b.getBottom());
     for (int n = lo; n <= hi; ++n)
         if (n % 12 == 0) g.drawHorizontalLine ((int) (b.getBottom() - (n - lo + 1) * rowH), b.getX(), b.getRight());
@@ -83,25 +37,23 @@ void NoteView::paint (juce::Graphics& g)
     {
         const float y = b.getBottom() - (float) (n.note - lo + 1) * rowH;
         const float x = xOf (n.startPpq), w = juce::jmax (2.0f, xOf (n.endPpq) - x);
-        g.setColour (Pal::accent.interpolatedWith (Pal::accent2, n.velocity / 127.0f));
+        g.setColour (lcdText.withAlpha (0.45f + 0.55f * (float) n.velocity / 127.0f));
         g.fillRoundedRectangle (x, y, w, juce::jmax (2.0f, rowH - 1.0f), 1.5f);
     }
-    g.setColour (Pal::dim);
-    g.setFont (juce::FontOptions (11.0f));
-    g.drawText (juce::String ((int) notes.size()) + " notes", getLocalBounds().reduced (6, 4), juce::Justification::topRight);
+    g.setColour (lcdText);
+    g.setFont (font (11.0f));
+    g.drawText (juce::String ((int) notes.size()) + " NOTES", getLocalBounds().reduced (10, 6), juce::Justification::topRight);
 }
 
 void MidiDragSource::paint (juce::Graphics& g)
 {
-    auto b = getLocalBounds().toFloat().reduced (1.0f);
+    auto b = getLocalBounds().toFloat().reduced (2.0f);
     const bool empty = proc.getCapturedNotes().empty();
-    g.setColour (empty ? Pal::panelEdge : Pal::accent.withAlpha (0.25f));
-    g.fillRoundedRectangle (b, 6.0f);
-    g.setColour (empty ? Pal::dim : Pal::accent);
-    g.drawRoundedRectangle (b, 6.0f, 1.5f);
-    g.setColour (Pal::text);
-    g.setFont (juce::FontOptions (13.0f, juce::Font::bold));
-    g.drawFittedText ("Drag MIDI to Cubase", getLocalBounds(), juce::Justification::centred, 1);
+    dropShadow (g, b, 8.0f, 6, 0.8f, { 0, 3 });
+    fillGold (g, b, 8.0f);
+    if (empty) { g.setColour (juce::Colours::black.withAlpha (0.45f)); g.fillRoundedRectangle (b, 8.0f); }
+    drawEngraved (g, "DRAG MIDI", getLocalBounds().withTrimmedBottom (getHeight() / 2), juce::Justification::centredBottom, 15.0f, true);
+    drawEngraved (g, "to Cubase  |  double-click", getLocalBounds().withTrimmedTop (getHeight() / 2 + 2), juce::Justification::centredTop, 11.0f, true);
 }
 
 void MidiDragSource::mouseDrag (const juce::MouseEvent& e)
@@ -121,93 +73,184 @@ void MidiDragSource::mouseDrag (const juce::MouseEvent& e)
 }
 
 //==============================================================================
+void TunerDial::update()
+{
+    // needle follows the highest note shown on the keyboard display (detected or previewed)
+    int top = -1;
+    for (int n = 127; n >= 0 && top < 0; --n)
+        if (proc.keyboardState.isNoteOnForChannels (0xffff, n)) top = n;
+    const float target = top >= 0 ? juce::jlimit (0.0f, 1.0f, (float) (top - 21) / 87.0f) : needle;
+    juce::String l1 = juce::String (proc.getHostBpm(), 1) + " BPM   " + (proc.isHostPlaying() ? "PLAYING" : "STOPPED");
+    if (top >= 0) l1 << "   " << juce::MidiMessage::getMidiNoteName (top, true, true, 3);
+    const auto inst = proc.instrumentDisplayName();
+    juce::String l2 = proc.isPreviewing() ? "PREVIEW: " + proc.getPreviewName().toUpperCase()
+                                          : (inst.isEmpty() ? juce::String ("NO INSTRUMENT") : inst.toUpperCase());
+    const float next = needle + (target - needle) * 0.35f;
+    if (std::abs (next - needle) > 0.002f || l1 != line1 || l2 != line2) { needle = next; line1 = l1; line2 = l2; repaint(); }
+}
+
+void TunerDial::paint (juce::Graphics& g)
+{
+    auto r = getLocalBounds().toFloat();
+    drawLcd (g, r);
+    auto in = r.reduced (10.0f, 8.0f);
+    // frequency-style scale: one mark per octave of the 88 keys
+    auto scaleArea = in.removeFromBottom (in.getHeight() * 0.42f);
+    g.setColour (lcdText.withAlpha (0.85f));
+    g.setFont (font (10.0f, false));
+    for (int k = 0; k <= 87; ++k)
+    {
+        const float x = scaleArea.getX() + scaleArea.getWidth() * (float) k / 87.0f;
+        const bool c = (k + 21) % 12 == 0;
+        g.drawVerticalLine ((int) x, scaleArea.getBottom() - (c ? 12.0f : 5.0f), scaleArea.getBottom());
+        if (c) g.drawText ("C" + juce::String ((k + 21) / 12 - 1), juce::Rectangle<float> (x - 12, scaleArea.getY(), 24, 12).toNearestInt(), juce::Justification::centred);
+    }
+    // red needle with glow
+    const float nx = scaleArea.getX() + scaleArea.getWidth() * needle;
+    g.setColour (ledRed.withAlpha (0.3f));
+    g.fillRect (nx - 3.0f, r.getY() + 6.0f, 6.0f, r.getHeight() - 12.0f);
+    g.setColour (ledRed);
+    g.fillRect (nx - 1.0f, r.getY() + 6.0f, 2.0f, r.getHeight() - 12.0f);
+    g.setColour (lcdText);
+    g.setFont (font (15.0f));
+    g.drawFittedText (line1, in.removeFromTop (in.getHeight() * 0.5f).toNearestInt(), juce::Justification::centredLeft, 1, 0.8f);
+    g.setFont (font (12.5f, false));
+    g.drawFittedText (line2, in.toNearestInt(), juce::Justification::centredLeft, 1, 0.7f);
+}
+
+//==============================================================================
 AudioToMidiEditor::AudioToMidiEditor (AudioToMidiProcessor& p)
-    : AudioProcessorEditor (&p), proc (p), dragSource (p), noteView (p), stemPanel (p),
+    : AudioProcessorEditor (&p), proc (p), dial (p), dragSource (p), noteView (p), stemPanel (p), samplerPanel (p),
       keyboard (p.keyboardState, juce::MidiKeyboardComponent::horizontalKeyboard)
 {
     setLookAndFeel (&lnf);
+    body.setLookAndFeel (&lnf);
+    addAndMakeVisible (body);
+
+    // transport keys
+    for (auto* k : { &recKey, &playKey, &stopKey, &ejectKey }) body.addAndMakeVisible (*k);
+    recKey.setClickingTogglesState (true);
+    recAtt = std::make_unique<ButtonAtt> (proc.apvts, "record", recKey);
+    recKey.setTooltip ("Capture: record the detected notes while Cubase plays");
+    playKey.setTooltip ("Preview: play the captured notes (or a demo phrase) through the instrument, right here in Stemidi");
+    stopKey.setTooltip ("Stop the preview");
+    ejectKey.setTooltip ("Clear the captured notes");
+    playKey.onClick = [this] { playPressed(); };
+    stopKey.onClick = [this] { proc.stopPreview(); keyboard.repaint(); };
+    ejectKey.onClick = [this] { proc.clearCapture(); noteView.repaint(); dragSource.repaint(); setStatus ("Capture cleared."); };
+
+    for (auto* t : { &captureTab, &stemsTab, &samplerTab })
+    {
+        t->setClickingTogglesState (true);
+        t->setRadioGroupId (4711);
+        body.addAndMakeVisible (*t);
+    }
+    captureTab.onClick = [this] { if (captureTab.getToggleState()) showTab (0); };
+    stemsTab.onClick = [this] { if (stemsTab.getToggleState()) showTab (1); };
+    samplerTab.onClick = [this] { if (samplerTab.getToggleState()) showTab (2); };
+
+    body.addAndMakeVisible (leftSpeaker);
+    body.addAndMakeVisible (rightSpeaker);
+    body.addAndMakeVisible (vuIn);
+    body.addAndMakeVisible (vuOut);
+    body.addAndMakeVisible (dial);
 
     modeBox.addItemList (AudioToMidiProcessor::modeNames(), 1);
-    addAndMakeVisible (modeBox);
+    body.addAndMakeVisible (modeBox);
     modeAtt = std::make_unique<ComboAtt> (proc.apvts, "mode", modeBox);
 
-    setupKnob (threshold, "threshold", "Threshold");
-    setupKnob (sensitivity, "sensitivity", "Sensitivity");
-    setupKnob (minLength, "minLength", "Min Length");
-    setupKnob (velocity, "velocity", "Dynamics");
-    setupKnob (polyphony, "polyphony", "Max Voices");
-    setupKnob (lowNote, "lowNote", "Lowest");
-    setupKnob (highNote, "highNote", "Highest");
-    setupKnob (transpose, "transpose", "Transpose");
+    setupKnob (threshold, "threshold", "THRESHOLD");
+    setupKnob (sensitivity, "sensitivity", "SENSITIVITY");
+    setupKnob (minLength, "minLength", "MIN LENGTH");
+    setupKnob (velocity, "velocity", "DYNAMICS");
+    setupKnob (polyphony, "polyphony", "MAX VOICES");
+    setupKnob (lowNote, "lowNote", "LOWEST");
+    setupKnob (highNote, "highNote", "HIGHEST");
+    setupKnob (transpose, "transpose", "TRANSPOSE");
     for (auto* k : { &lowNote, &highNote })
         k->slider.textFromValueFunction = [] (double v) { return juce::MidiMessage::getMidiNoteName ((int) v, true, true, 3); };
     lowNote.slider.updateText(); highNote.slider.updateText();
 
-    instrumentName.setFont (juce::FontOptions (15.0f, juce::Font::bold));
-    instrumentName.setColour (juce::Label::textColourId, Pal::accent2);
-    addAndMakeVisible (instrumentName);
-    for (auto* b : { &chooseButton, &editorButton, &removeButton, &clearButton, &exportButton, &analyseButton })
-        addAndMakeVisible (*b);
+    instrumentName.setFont (font (14.0f));
+    instrumentName.setColour (juce::Label::textColourId, lcdText);
+    instrumentName.setInterceptsMouseClicks (false, false);
+    body.addAndMakeVisible (instrumentName);
+    sourceBox.addItemList ({ "VST3 instrument", "Stemidi Sampler" }, 1);
+    sourceBox.setTooltip ("What plays the notes: a VST3 instrument (HALion Sonic, Groove Agent, ...) or the built-in Sampler");
+    body.addAndMakeVisible (sourceBox);
+    sourceAtt = std::make_unique<ComboAtt> (proc.apvts, "instSource", sourceBox);
+    sourceBox.onChange = [this] { updateInstrumentLabel(); };
+    for (auto* b : { &chooseButton, &editorButton, &removeButton, &previewButton, &exportButton, &analyseButton, &dropCapture })
+        body.addAndMakeVisible (*b);
     chooseButton.onClick = [this] { showInstrumentMenu(); };
     editorButton.onClick = [this] { if (proc.host.isEditorOpen()) proc.host.closeEditor(); else proc.host.showEditor(); };
     removeButton.onClick = [this] { proc.host.unload(); };
-    addAndMakeVisible (playInstrument);
-    addAndMakeVisible (midiOut);
+    previewButton.setTooltip ("Hear the instrument (or sampler) with a short chord and melody phrase. Each stem also has its own Play button.");
+    previewButton.onClick = [this]
+    {
+        if (proc.isPreviewing()) { proc.stopPreview(); return; }
+        if (proc.instrumentDisplayName().isEmpty()) { setStatus ("Choose an instrument or drop a sample into the Sampler first."); return; }
+        proc.startDemoPreview (false);
+        setStatus ("Previewing " + proc.instrumentDisplayName() + ". Play the keyboard below to try it yourself.");
+    };
+    body.addAndMakeVisible (playInstrument);
+    body.addAndMakeVisible (midiOut);
     playAtt = std::make_unique<ButtonAtt> (proc.apvts, "playInstrument", playInstrument);
     midiOutAtt = std::make_unique<ButtonAtt> (proc.apvts, "midiOut", midiOut);
-    setupKnob (mix, "mix", "Instrument Mix");
-    setupKnob (midiChannel, "midiChannel", "MIDI Ch");
+    setupKnob (mix, "mix", "MIX");
+    setupKnob (midiChannel, "midiChannel", "MIDI CH");
 
-    recordButton.setColour (juce::ToggleButton::tickColourId, Pal::rec);
-    addAndMakeVisible (recordButton);
-    recordAtt = std::make_unique<ButtonAtt> (proc.apvts, "record", recordButton);
-    clearButton.onClick = [this] { proc.clearCapture(); noteView.repaint(); dragSource.repaint(); setStatus ("Capture cleared."); };
     exportButton.onClick = [this] { exportMidi(); };
     analyseButton.onClick = [this] { analyseAudioFile(); };
+    dropCapture.setTooltip ("Put the captured MIDI into the Cubase project at its position (Cubase imports it into the open project)");
+    dropCapture.onClick = [this] { dropCaptureIntoProject(); };
     quantizeBox.addItemList (AudioToMidiProcessor::quantizeNames(), 1);
-    addAndMakeVisible (quantizeBox);
+    body.addAndMakeVisible (quantizeBox);
     quantizeAtt = std::make_unique<ComboAtt> (proc.apvts, "quantize", quantizeBox);
-    quantizeLabel.setText ("Quantize", juce::dontSendNotification);
-    quantizeLabel.setColour (juce::Label::textColourId, Pal::dim);
-    addAndMakeVisible (quantizeLabel);
+    quantizeLabel.setText ("QUANTIZE", juce::dontSendNotification);
+    quantizeLabel.setFont (font (12.0f));
+    quantizeLabel.setColour (juce::Label::textColourId, goldLight);
+    body.addAndMakeVisible (quantizeLabel);
     keepPosition.setToggleState (true, juce::dontSendNotification);
-    addAndMakeVisible (keepPosition);
+    body.addAndMakeVisible (keepPosition);
     dragSource.keepProjectPosition = [this] { return keepPosition.getToggleState(); };
-    addAndMakeVisible (dragSource);
-    addAndMakeVisible (noteView);
+    dragSource.onDoubleClick = [this] { dropCaptureIntoProject(); };
+    dragSource.setTooltip ("Drag onto a MIDI or instrument track in Cubase, or double-click to put it into the project");
+    body.addAndMakeVisible (dragSource);
+    body.addAndMakeVisible (noteView);
 
-    for (auto* t : { &captureTab, &stemsTab })
-    {
-        t->setClickingTogglesState (true);
-        t->setRadioGroupId (4711);
-        t->setColour (juce::TextButton::buttonColourId, Pal::panel);
-        t->setColour (juce::TextButton::buttonOnColourId, Pal::accent.withAlpha (0.25f));
-        t->setColour (juce::TextButton::textColourOffId, Pal::dim);
-        t->setColour (juce::TextButton::textColourOnId, Pal::accent);
-        addAndMakeVisible (*t);
-    }
-    captureTab.onClick = [this] { if (captureTab.getToggleState()) showStemsTab (false); };
-    stemsTab.onClick = [this] { if (stemsTab.getToggleState()) showStemsTab (true); };
-    addChildComponent (stemPanel);
+    body.addChildComponent (stemPanel);
     stemPanel.onStatus = [this] (const juce::String& m) { setStatus (m); };
-    stemPanel.onViewNotes = [this] { showStemsTab (false); noteView.repaint(); dragSource.repaint(); };
+    stemPanel.onViewNotes = [this] { showTab (0); noteView.repaint(); dragSource.repaint(); };
     stemPanel.keepProjectPosition = [this] { return keepPosition.getToggleState(); };
-    showStemsTab (false);
+    body.addChildComponent (samplerPanel);
+    samplerPanel.onStatus = [this] (const juce::String& m) { setStatus (m); };
+    samplerPanel.onSourceChanged = [this] { updateInstrumentLabel(); };
+    showTab (0);
 
     keyboard.setAvailableRange (21, 108);
-    keyboard.setKeyWidth (11.0f);
-    keyboard.setColour (juce::MidiKeyboardComponent::keyDownOverlayColourId, Pal::accent);
-    keyboard.setInterceptsMouseClicks (false, false);
-    addAndMakeVisible (keyboard);
+    keyboard.setMidiChannel (1);
+    keyboard.setMidiChannelsToDisplay (0xffff);
+    keyboard.setColour (juce::MidiKeyboardComponent::keyDownOverlayColourId, lcdText.withAlpha (0.85f));
+    keyboard.setColour (juce::MidiKeyboardComponent::whiteNoteColourId, juce::Colour (0xfff4ecd8));
+    keyboard.setColour (juce::MidiKeyboardComponent::blackNoteColourId, juce::Colour (0xff111113));
+    keyboard.setColour (juce::MidiKeyboardComponent::keySeparatorLineColourId, juce::Colour (0xff6b5a3a));
+    keyboard.setColour (juce::MidiKeyboardComponent::mouseOverKeyOverlayColourId, gold.withAlpha (0.35f));
+    keyboard.setColour (juce::MidiKeyboardComponent::shadowColourId, juce::Colours::black.withAlpha (0.5f));
+    body.addAndMakeVisible (keyboard);
 
-    status.setColour (juce::Label::textColourId, Pal::dim);
-    status.setFont (juce::FontOptions (12.0f));
-    addAndMakeVisible (status);
+    status.setColour (juce::Label::textColourId, lcdText);
+    status.setFont (font (12.5f, false));
+    body.addAndMakeVisible (status);
 
     proc.host.addChangeListener (this);
     updateInstrumentLabel();
-    setStatus ("Latency " + juce::String (proc.getLatencySamples()) + " samples (compensated by Cubase).");
-    setSize (980, 800);
+    setStatus ("Latency " + juce::String (proc.getLatencySamples()) + " samples (compensated by Cubase). Play the keyboard to hear the instrument.");
+
+    setResizable (true, true);
+    setResizeLimits (kDesignW / 2, kDesignH / 2, kDesignW * 2, kDesignH * 2);
+    if (auto* c = getConstrainer()) c->setFixedAspectRatio ((double) kDesignW / kDesignH);
+    setSize (juce::roundToInt (kDesignW * 0.82f), juce::roundToInt (kDesignH * 0.82f));
     startTimerHz (25);
 }
 
@@ -215,143 +258,254 @@ AudioToMidiEditor::~AudioToMidiEditor()
 {
     proc.host.removeChangeListener (this);
     scannerWindow.reset();
+    body.setLookAndFeel (nullptr);
     setLookAndFeel (nullptr);
 }
 
 void AudioToMidiEditor::setupKnob (Knob& k, const juce::String& paramId, const juce::String& text)
 {
-    k.slider.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 70, 16);
-    addAndMakeVisible (k.slider);
+    k.slider.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 62, 15);
+    body.addAndMakeVisible (k.slider);
     k.label.setText (text, juce::dontSendNotification);
     k.label.setJustificationType (juce::Justification::centred);
-    k.label.setColour (juce::Label::textColourId, Pal::dim);
-    k.label.setFont (juce::FontOptions (12.0f));
-    addAndMakeVisible (k.label);
+    k.label.setColour (juce::Label::textColourId, goldLight);
+    k.label.setFont (font (11.5f));
+    body.addAndMakeVisible (k.label);
     k.att = std::make_unique<SliderAtt> (proc.apvts, paramId, k.slider);
 }
 
 void AudioToMidiEditor::paint (juce::Graphics& g)
 {
-    g.fillAll (Pal::bg);
-    auto title = getLocalBounds().removeFromTop (40).reduced (14, 0);
-    g.setColour (Pal::text);
-    g.setFont (juce::FontOptions (20.0f, juce::Font::bold));
-    g.drawText ("Stemidi", title, juce::Justification::centredLeft);
-    g.setColour (Pal::dim);
-    g.setFont (juce::FontOptions (12.0f));
-    g.drawText ("stems + audio to MIDI  |  play it through any VST3 instrument  |  " + juce::String (proc.getHostBpm(), 1) + " BPM"
-                    + (proc.isHostPlaying() ? "  |  playing" : ""),
-                title, juce::Justification::centredRight);
-
-    auto drawPanel = [&] (juce::Rectangle<int> r, const juce::String& name)
-    {
-        g.setColour (Pal::panel);
-        g.fillRoundedRectangle (r.toFloat(), 8.0f);
-        g.setColour (Pal::panelEdge);
-        g.drawRoundedRectangle (r.toFloat().reduced (0.5f), 8.0f, 1.0f);
-        g.setColour (Pal::accent);
-        g.setFont (juce::FontOptions (13.0f, juce::Font::bold));
-        g.drawText (name.toUpperCase(), r.reduced (12, 8).removeFromTop (16), juce::Justification::centredLeft);
-    };
-    drawPanel (detectArea, "1  Detect notes");
-    drawPanel (instArea, "2  Replace with instrument");
-    drawPanel (capArea, {});
-
-    if (fileHover)
-    {
-        g.setColour (Pal::accent.withAlpha (0.18f));
-        g.fillRect (getLocalBounds());
-        g.setColour (Pal::accent);
-        g.drawRect (getLocalBounds(), 3);
-    }
+    g.fillAll (juce::Colour (0xff050505));
 }
 
 void AudioToMidiEditor::resized()
 {
-    auto r = getLocalBounds().reduced (12);
-    r.removeFromTop (30);
-    status.setBounds (r.removeFromBottom (18));
-    keyboard.setBounds (r.removeFromBottom (54));
-    keyboard.setKeyWidth ((float) keyboard.getWidth() / 52.0f); // 52 white keys from A0 to C8
-    r.removeFromBottom (8);
+    scale = juce::jmin ((float) getWidth() / kDesignW, (float) getHeight() / kDesignH);
+    body.setBounds (0, 0, kDesignW, kDesignH);
+    body.setTransform (juce::AffineTransform::scale (scale));
+    layoutBody();
+}
 
-    auto top = r.removeFromTop (262);
-    detectArea = top.removeFromLeft (560);
-    top.removeFromLeft (10);
-    instArea = top;
-    r.removeFromTop (10);
-    capArea = r;
+void AudioToMidiEditor::paintBody (juce::Graphics& g)
+{
+    const auto W = (float) kDesignW, H = (float) kDesignH;
+    g.fillAll (juce::Colour (0xff050505));
 
-    // detection panel
+    // carry handle: chrome bar on gold-capped posts
     {
-        auto a = detectArea.reduced (12);
-        a.removeFromTop (24);
-        auto row = a.removeFromTop (26);
-        modeBox.setBounds (row.removeFromLeft (300));
-        a.removeFromTop (8);
-        auto placeRow = [] (juce::Rectangle<int> rowArea, std::initializer_list<Knob*> knobs)
+        const float hx0 = 300.0f, hx1 = 900.0f;
+        for (float x : { hx0, hx1 - 46.0f })
+        {
+            auto post = juce::Rectangle<float> (x, 14.0f, 46.0f, 46.0f);
+            dropShadow (g, post, 8.0f, 6, 0.8f, { 0, 3 });
+            fillGold (g, post, 8.0f);
+            drawScrew (g, post.getCentre().translated (0, 6), 4.0f, 0.6f);
+        }
+        auto bar = juce::Rectangle<float> (hx0 + 20.0f, 6.0f, hx1 - hx0 - 40.0f, 22.0f);
+        dropShadow (g, bar, 11.0f, 8, 0.8f, { 0, 4 });
+        juce::ColourGradient cg (juce::Colour (0xfff1f2f4), 0, bar.getY(), juce::Colour (0xff4a4d53), 0, bar.getBottom(), false);
+        cg.addColour (0.35, chrome);
+        cg.addColour (0.6, juce::Colour (0xff8a8e95));
+        g.setGradientFill (cg);
+        g.fillRoundedRectangle (bar, 11.0f);
+        // rubber grip
+        auto grip = bar.reduced (bar.getWidth() * 0.3f, 3.0f);
+        g.setGradientFill (juce::ColourGradient (juce::Colour (0xff2a2a2e), 0, grip.getY(), juce::Colour (0xff070708), 0, grip.getBottom(), false));
+        g.fillRoundedRectangle (grip, 8.0f);
+        g.setColour (juce::Colours::white.withAlpha (0.06f));
+        for (float x = grip.getX() + 6; x < grip.getRight() - 4; x += 6) g.drawVerticalLine ((int) x, grip.getY() + 3, grip.getBottom() - 3);
+    }
+
+    // the boombox body
+    auto bodyR = juce::Rectangle<float> (4.0f, 44.0f, W - 8.0f, H - 48.0f);
+    dropShadow (g, bodyR, 34.0f, 16, 0.9f, { 0, 6 });
+    fillLacquer (g, bodyR, 34.0f);
+    // gold pinstripe trim
+    g.setColour (gold.withAlpha (0.85f));
+    g.drawRoundedRectangle (bodyR.reduced (9.0f), 27.0f, 2.0f);
+    g.setColour (goldDeep);
+    g.drawRoundedRectangle (bodyR.reduced (12.0f), 24.0f, 1.0f);
+    for (auto c : { juce::Point<float> (30, 70), juce::Point<float> (W - 30, 70), juce::Point<float> (30, H - 30), juce::Point<float> (W - 30, H - 30) })
+        drawScrew (g, c, 5.0f, 0.7f);
+
+    // top deck: transport key bed
+    drawInset (g, deckArea.toFloat(), 8.0f);
+
+    // name plate
+    {
+        auto pr = plateArea.toFloat();
+        dropShadow (g, pr, 6.0f, 6, 0.8f, { 0, 3 });
+        fillGold (g, pr, 6.0f);
+        drawEngraved (g, "STEMIDI", plateArea.withTrimmedBottom (14), juce::Justification::centred, 26.0f, true);
+        drawEngraved (g, "STEREO STEM SEPARATOR  -  AUDIO TO MIDI  -  INSTRUMENT REPLACER", plateArea.withTrimmedTop (plateArea.getHeight() - 18),
+                      juce::Justification::centred, 9.5f, true);
+        drawScrew (g, { pr.getX() + 10, pr.getCentreY() }, 3.5f, 0.3f);
+        drawScrew (g, { pr.getRight() - 10, pr.getCentreY() }, 3.5f, 1.2f);
+    }
+
+    // panels
+    auto panel = [&] (juce::Rectangle<int> r, const juce::String& title)
+    {
+        drawInset (g, r.toFloat(), 10.0f);
+        if (title.isNotEmpty())
+            drawEngraved (g, title, r.reduced (14, 6).removeFromTop (16), juce::Justification::centredLeft, 12.0f, false);
+    };
+    panel (detectArea, "1  DETECT NOTES");
+    panel (instArea, "2  INSTRUMENT");
+    drawLcd (g, instrumentName.getBounds().toFloat().expanded (4.0f, 3.0f));
+
+    // cassette door: chrome frame and tinted glass
+    {
+        auto cr = cassetteArea.toFloat();
+        dropShadow (g, cr, 12.0f, 10, 0.9f, { 0, 4 });
+        juce::ColourGradient frame (juce::Colour (0xffe4e6ea), 0, cr.getY(), juce::Colour (0xff3e4146), 0, cr.getBottom(), false);
+        frame.addColour (0.5, chromeDark);
+        g.setGradientFill (frame);
+        g.fillRoundedRectangle (cr, 12.0f);
+        auto glass = cr.reduced (6.0f);
+        g.setColour (juce::Colour (0xff09090b));
+        g.fillRoundedRectangle (glass, 8.0f);
+        g.setColour (gold.withAlpha (0.55f));
+        g.drawRoundedRectangle (glass.reduced (1.0f), 8.0f, 1.2f);
+        for (auto c : { cr.getTopLeft().translated (14, 14), cr.getTopRight().translated (-14, 14), cr.getBottomLeft().translated (14, -14), cr.getBottomRight().translated (-14, -14) })
+            drawScrew (g, c, 3.0f, 0.4f);
+    }
+
+    // keyboard bed and status LCD
+    {
+        auto kb = keyboard.getBounds().toFloat().expanded (6.0f, 6.0f);
+        drawInset (g, kb, 6.0f);
+        drawLcd (g, status.getBounds().toFloat().expanded (6.0f, 3.0f));
+    }
+
+}
+
+void AudioToMidiEditor::paintOverlay (juce::Graphics& g)
+{
+    // reflection on the cassette glass (over the content, very subtle)
+    auto glass = cassetteArea.toFloat().reduced (6.0f);
+    juce::Path sheen;
+    sheen.startNewSubPath (glass.getX(), glass.getY());
+    sheen.lineTo (glass.getX() + glass.getWidth() * 0.35f, glass.getY());
+    sheen.lineTo (glass.getX() + glass.getWidth() * 0.20f, glass.getBottom());
+    sheen.lineTo (glass.getX(), glass.getBottom());
+    sheen.closeSubPath();
+    g.setGradientFill (juce::ColourGradient (juce::Colours::white.withAlpha (0.035f), glass.getX(), glass.getY(),
+                                             juce::Colours::transparentWhite, glass.getX() + glass.getWidth() * 0.3f, glass.getBottom(), false));
+    g.fillPath (sheen);
+
+    if (fileHover)
+    {
+        g.setColour (gold.withAlpha (0.14f));
+        g.fillRect (body.getLocalBounds());
+        g.setColour (gold);
+        g.drawRoundedRectangle (body.getLocalBounds().toFloat().reduced (6.0f), 30.0f, 3.0f);
+    }
+}
+
+void AudioToMidiEditor::layoutBody()
+{
+    const int W = kDesignW, H = kDesignH;
+    // top key bed
+    deckArea = { 300, 62, 600, 44 };
+    {
+        auto r = deckArea.reduced (8, 6);
+        for (auto* k : { &recKey, &playKey, &stopKey, &ejectKey }) { k->setBounds (r.removeFromLeft (76)); r.removeFromLeft (4); }
+        r.removeFromLeft (14);
+        const int tw = (r.getWidth() - 8) / 3;
+        captureTab.setBounds (r.removeFromLeft (tw)); r.removeFromLeft (4);
+        stemsTab.setBounds (r.removeFromLeft (tw)); r.removeFromLeft (4);
+        samplerTab.setBounds (r);
+    }
+
+    // speakers and the centre section
+    const int upperY = 116, upperH = 330;
+    leftSpeaker.setBounds (28, upperY - 44, 262, upperH + 44);
+    rightSpeaker.setBounds (W - 28 - 262, upperY - 44, 262, upperH + 44);
+    const int cx = 302, cw = W - 2 * cx;
+    plateArea = { cx, upperY, cw, 50 };
+    auto dialRow = juce::Rectangle<int> (cx, upperY + 58, cw, 92);
+    vuOut.setBounds (dialRow.removeFromRight (116)); dialRow.removeFromRight (6);
+    vuIn.setBounds (dialRow.removeFromRight (116)); dialRow.removeFromRight (8);
+    dial.setBounds (dialRow);
+
+    detectArea = { cx, upperY + 158, cw, upperH - 158 + 12 };
+    {
+        auto a = detectArea.reduced (12, 8);
+        auto top = a.removeFromTop (22);
+        modeBox.setBounds (top.withTrimmedLeft (140).removeFromLeft (250));
+        a.removeFromTop (4);
+        auto place = [] (juce::Rectangle<int> rowArea, std::initializer_list<Knob*> knobs)
         {
             const int w = rowArea.getWidth() / (int) knobs.size();
             for (auto* k : knobs)
             {
                 auto cell = rowArea.removeFromLeft (w);
-                k->label.setBounds (cell.removeFromTop (16));
+                k->label.setBounds (cell.removeFromTop (14));
                 k->slider.setBounds (cell);
             }
         };
-        const int h = (a.getHeight() - 8) / 2;
-        placeRow (a.removeFromTop (h), { &threshold, &sensitivity, &minLength, &velocity });
-        a.removeFromTop (8);
-        placeRow (a, { &lowNote, &highNote, &polyphony, &transpose });
+        place (a, { &threshold, &sensitivity, &minLength, &velocity, &lowNote, &highNote, &polyphony, &transpose });
     }
-    // instrument panel
+
+    // instrument strip
+    instArea = { 28, upperY + upperH + 12, W - 56, 100 };
     {
-        auto a = instArea.reduced (12);
-        a.removeFromTop (24);
-        instrumentName.setBounds (a.removeFromTop (24));
-        a.removeFromTop (6);
-        auto row = a.removeFromTop (28);
-        chooseButton.setBounds (row.removeFromLeft (150)); row.removeFromLeft (6);
-        editorButton.setBounds (row.removeFromLeft (100)); row.removeFromLeft (6);
-        removeButton.setBounds (row.removeFromLeft (70));
+        auto a = instArea.reduced (14, 8);
+        a.removeFromTop (18);
+        a.setTop (instArea.getY() + 8);
+        auto knobs = a.removeFromRight (170);
+        auto c1 = knobs.removeFromLeft (85), c2 = knobs;
+        mix.label.setBounds (c1.removeFromTop (13)); mix.slider.setBounds (c1);
+        midiChannel.label.setBounds (c2.removeFromTop (13)); midiChannel.slider.setBounds (c2);
+        a.removeFromTop (20);
+        auto row1 = a.removeFromTop (28);
+        instrumentName.setBounds (row1.removeFromLeft (330).reduced (4, 2));
+        row1.removeFromLeft (10);
+        sourceBox.setBounds (row1.removeFromLeft (170)); row1.removeFromLeft (8);
+        chooseButton.setBounds (row1.removeFromLeft (150)); row1.removeFromLeft (6);
+        editorButton.setBounds (row1.removeFromLeft (110)); row1.removeFromLeft (6);
+        removeButton.setBounds (row1.removeFromLeft (80)); row1.removeFromLeft (6);
+        previewButton.setBounds (row1.removeFromLeft (90));
         a.removeFromTop (8);
         auto row2 = a.removeFromTop (24);
-        playInstrument.setBounds (row2.removeFromLeft (140));
-        midiOut.setBounds (row2.removeFromLeft (140));
-        a.removeFromTop (4);
-        auto knobs = a.removeFromLeft (220);
-        auto c1 = knobs.removeFromLeft (110), c2 = knobs;
-        mix.label.setBounds (c1.removeFromTop (16)); mix.slider.setBounds (c1);
-        midiChannel.label.setBounds (c2.removeFromTop (16)); midiChannel.slider.setBounds (c2);
+        row2.removeFromLeft (4);
+        playInstrument.setBounds (row2.removeFromLeft (160));
+        midiOut.setBounds (row2.removeFromLeft (160));
     }
-    // capture panel
+
+    // cassette door (tab content)
+    cassetteArea = { 28, instArea.getBottom() + 12, W - 56, 0 };
+    const int kbY = H - 96;
+    cassetteArea.setBottom (kbY - 14);
+    auto content = cassetteArea.reduced (20, 18);
+    stemPanel.setBounds (content);
+    samplerPanel.setBounds (content);
     {
-        auto a = capArea.reduced (12);
-        auto tabs = a.removeFromTop (22).translated (0, -4);
-        captureTab.setBounds (tabs.removeFromLeft (150)); tabs.removeFromLeft (6);
-        stemsTab.setBounds (tabs.removeFromLeft (170));
-        a.removeFromTop (6);
-        stemPanel.setBounds (a);
+        auto a = content;
         auto row = a.removeFromTop (28);
-        recordButton.setBounds (row.removeFromLeft (210)); row.removeFromLeft (6);
-        clearButton.setBounds (row.removeFromLeft (70)); row.removeFromLeft (6);
-        analyseButton.setBounds (row.removeFromLeft (150)); row.removeFromLeft (14);
-        quantizeLabel.setBounds (row.removeFromLeft (60));
-        quantizeBox.setBounds (row.removeFromLeft (90)); row.removeFromLeft (10);
-        keepPosition.setBounds (row.removeFromLeft (170)); row.removeFromLeft (6);
-        exportButton.setBounds (row);
-        a.removeFromTop (8);
-        dragSource.setBounds (a.removeFromRight (170).withSizeKeepingCentre (170, juce::jmin (a.getHeight(), 70)));
-        a.removeFromRight (10);
+        analyseButton.setBounds (row.removeFromLeft (170)); row.removeFromLeft (14);
+        quantizeLabel.setBounds (row.removeFromLeft (72));
+        quantizeBox.setBounds (row.removeFromLeft (96)); row.removeFromLeft (14);
+        keepPosition.setBounds (row.removeFromLeft (200)); row.removeFromLeft (6);
+        exportButton.setBounds (row.removeFromRight (110)); row.removeFromRight (6);
+        dropCapture.setBounds (row.removeFromRight (160));
+        a.removeFromTop (10);
+        dragSource.setBounds (a.removeFromRight (190).withSizeKeepingCentre (190, juce::jmin (a.getHeight(), 84)));
+        a.removeFromRight (12);
         noteView.setBounds (a);
     }
+
+    keyboard.setBounds (40, kbY, W - 80, 56);
+    keyboard.setKeyWidth ((float) keyboard.getWidth() / 52.0f);
+    status.setBounds (48, H - 32, W - 96, 18);
 }
 
 void AudioToMidiEditor::timerCallback()
 {
     proc.drainCapture();
     const auto count = proc.getCapturedNotes().size();
-    // Only redraw what changed: an idle window costs (almost) nothing.
     if ((count != lastNoteCount || proc.isHostPlaying()) && noteView.isShowing())
     {
         lastNoteCount = count;
@@ -359,8 +513,13 @@ void AudioToMidiEditor::timerCallback()
         dragSource.repaint();
     }
     editorButton.setButtonText (proc.host.isEditorOpen() ? "Close Editor" : "Open Editor");
-    const auto header = juce::String (proc.getHostBpm(), 1) + (proc.isHostPlaying() ? "p" : "s");
-    if (header != lastHeader) { lastHeader = header; repaint (getLocalBounds().removeFromTop (40)); }
+    previewButton.setButtonText (proc.isPreviewing() ? "Stop" : "Preview");
+    const float out = proc.getOutputLevel(), in = proc.getInputLevel();
+    leftSpeaker.setLevel (out);
+    rightSpeaker.setLevel (out);
+    vuIn.setLevel (in);
+    vuOut.setLevel (out);
+    dial.update();
 }
 
 void AudioToMidiEditor::changeListenerCallback (juce::ChangeBroadcaster*)
@@ -371,22 +530,66 @@ void AudioToMidiEditor::changeListenerCallback (juce::ChangeBroadcaster*)
 void AudioToMidiEditor::updateInstrumentLabel()
 {
     const bool has = proc.host.hasInstrument();
-    instrumentName.setText (has ? proc.host.getInstrumentName() : "No instrument loaded - notes go to MIDI out only",
+    const bool sampler = proc.useSampler();
+    instrumentName.setText (sampler ? proc.sampler.describe()
+                                    : (has ? proc.host.getInstrumentName() : juce::String ("No instrument - notes go to MIDI out only")),
                             juce::dontSendNotification);
-    editorButton.setEnabled (has);
-    removeButton.setEnabled (has);
+    chooseButton.setEnabled (! sampler);
+    editorButton.setEnabled (has && ! sampler);
+    removeButton.setEnabled (has && ! sampler);
 }
 
 void AudioToMidiEditor::setStatus (const juce::String& s) { status.setText (s, juce::dontSendNotification); }
 
-void AudioToMidiEditor::showStemsTab (bool stemsOn)
+void AudioToMidiEditor::showTab (int tab)
 {
-    stemsVisible = stemsOn;
-    (stemsOn ? stemsTab : captureTab).setToggleState (true, juce::dontSendNotification);
-    for (juce::Component* c : std::initializer_list<juce::Component*> { &recordButton, &clearButton, &analyseButton, &quantizeLabel, &quantizeBox,
-                                                                        &keepPosition, &exportButton, &dragSource, &noteView })
-        c->setVisible (! stemsOn);
-    stemPanel.setVisible (stemsOn);
+    currentTab = tab;
+    (tab == 1 ? stemsTab : tab == 2 ? samplerTab : captureTab).setToggleState (true, juce::dontSendNotification);
+    for (juce::Component* c : std::initializer_list<juce::Component*> { &analyseButton, &quantizeLabel, &quantizeBox, &keepPosition, &exportButton,
+                                                                        &dropCapture, &dragSource, &noteView })
+        c->setVisible (tab == 0);
+    stemPanel.setVisible (tab == 1);
+    samplerPanel.setVisible (tab == 2);
+}
+
+void AudioToMidiEditor::playPressed()
+{
+    proc.drainCapture();
+    if (proc.instrumentDisplayName().isEmpty()) { setStatus ("Choose an instrument in panel 2 or drop a sample into the Sampler first."); return; }
+    if (! proc.getCapturedNotes().empty())
+    {
+        proc.startPreview (proc.getCapturedNotes(), proc.getHostBpm(), (int) proc.apvts.getRawParameterValue ("midiChannel")->load(), "captured notes");
+        setStatus ("Playing the captured notes with " + proc.instrumentDisplayName() + ".");
+    }
+    else
+    {
+        proc.startDemoPreview (false);
+        setStatus ("Playing a demo phrase with " + proc.instrumentDisplayName() + ".");
+    }
+}
+
+void AudioToMidiEditor::dropCaptureIntoProject()
+{
+    proc.drainCapture();
+    if (proc.getCapturedNotes().empty()) { setStatus ("Nothing captured yet."); return; }
+    auto dir = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile ("Stemidi Stems");
+    dir.createDirectory();
+    const auto f = proc.writeMidiFile (dir.getChildFile ("Stemidi capture for Cubase.mid"), false); // absolute project positions
+    if (f == juce::File()) { setStatus ("Could not write the MIDI file."); return; }
+    juce::SystemClipboard::copyTextToClipboard (f.getFullPathName());
+   #if JUCE_MAC
+    const juce::String findIt = "press Cmd+Shift+G, paste with Cmd+V and press Return";
+   #else
+    const juce::String findIt = "paste the path with Ctrl+V into the file name box and press Enter";
+   #endif
+    juce::AlertWindow::showAsync (juce::MessageBoxOptions().withIconType (juce::MessageBoxIconType::InfoIcon)
+                                      .withTitle ("Put the MIDI into your Cubase project")
+                                      .withMessage ("Stemidi wrote the captured notes at their project positions to:\n\n" + f.getFullPathName()
+                                                    + "\n\nIn Cubase choose File > Import > MIDI File..., " + findIt
+                                                    + " (the path is copied), and choose No when asked about a new project.")
+                                      .withButton ("OK").withButton ("Show the file").withAssociatedComponent (this),
+                                  [f] (int r) { if (r == 2) f.revealToUser(); });
+    setStatus ("MIDI file ready for File > Import > MIDI File (path copied).");
 }
 
 void AudioToMidiEditor::showInstrumentMenu()
@@ -430,7 +633,7 @@ void AudioToMidiEditor::openScanner()
     struct ScanWindow : public juce::DocumentWindow
     {
         ScanWindow (InstrumentHost& h, std::function<void()> onClose)
-            : DocumentWindow ("Stemidi - Plug-in Scanner", Pal::panel, DocumentWindow::closeButton), host (h), closeCb (std::move (onClose))
+            : DocumentWindow ("Stemidi - Plug-in Scanner", Theme::body, DocumentWindow::closeButton), host (h), closeCb (std::move (onClose))
         {
             auto deadMans = h.getSettingsFile().getFile().getSiblingFile ("RecentlyCrashedPluginsList");
             auto* list = new juce::PluginListComponent (h.getFormatManager(), h.getKnownPlugins(), deadMans, &h.getSettingsFile(), true);
@@ -539,7 +742,8 @@ void AudioToMidiEditor::filesDropped (const juce::StringArray& files, int, int)
     {
         const juce::File f (path);
         if (! f.hasFileExtension ("wav;aif;aiff;flac;mp3;ogg;m4a")) continue;
-        if (stemsVisible) stemPanel.separateFile (f);
+        if (currentTab == 1) stemPanel.separateFile (f);
+        else if (currentTab == 2) samplerPanel.filesDropped (files, 0, 0);
         else startFileAnalysis (f);
         break;
     }

@@ -6,7 +6,8 @@ namespace IDs
     static const juce::String mode = "mode", threshold = "threshold", sensitivity = "sensitivity", lowNote = "lowNote",
                               highNote = "highNote", transpose = "transpose", velocity = "velocity", minLength = "minLength",
                               polyphony = "polyphony", mix = "mix", playInstrument = "playInstrument", midiOut = "midiOut",
-                              record = "record", midiChannel = "midiChannel", quantize = "quantize";
+                              record = "record", midiChannel = "midiChannel", quantize = "quantize",
+                              source = "instSource";
 }
 
 AudioToMidiProcessor::AudioToMidiProcessor()
@@ -29,6 +30,7 @@ AudioToMidiProcessor::AudioToMidiProcessor()
     pMidiOut = apvts.getRawParameterValue (IDs::midiOut);
     pRecord = apvts.getRawParameterValue (IDs::record);
     pMidiChannel = apvts.getRawParameterValue (IDs::midiChannel);
+    pSource = apvts.getRawParameterValue (IDs::source);
     stems.addChangeListener (this);
 
     openCaptured.fill (-1);
@@ -70,6 +72,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout AudioToMidiProcessor::create
     p.push_back (std::make_unique<AudioParameterBool> (ParameterID { IDs::record, 1 }, "Capture MIDI", false));
     p.push_back (std::make_unique<AudioParameterInt> (ParameterID { IDs::midiChannel, 1 }, "MIDI Channel", 1, 16, 1));
     p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { IDs::quantize, 1 }, "Export Quantize", quantizeNames(), 0));
+    p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { IDs::source, 1 }, "Instrument Source", StringArray { "VST3 instrument", "Stemidi Sampler" }, 0));
     return { p.begin(), p.end() };
 }
 
@@ -117,8 +120,14 @@ void AudioToMidiProcessor::prepareToPlay (double sampleRate, int samplesPerBlock
     scratchEvents.reserve (256);
     streamPos = 0;
     instrumentMidi.ensureSize (4096);
+    keyboardMidi.ensureSize (1024);
     host.prepare (sampleRate, samplesPerBlock);
+    sampler.prepare (sampleRate);
     keyboardState.allNotesOff (0);
+    {
+        const juce::SpinLock::ScopedLockType sl (previewLock);
+        previewEvents.reserve (65536);
+    }
 }
 
 void AudioToMidiProcessor::releaseResources()
@@ -165,6 +174,11 @@ void AudioToMidiProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
         for (int ch = 0; ch < numIn; ++ch) v += buffer.getReadPointer (ch)[i];
         monoBuf[(size_t) i] = v * inv;
     }
+    {
+        float pk = 0.0f;
+        for (int i = 0; i < n; ++i) pk = juce::jmax (pk, std::abs (monoBuf[(size_t) i]));
+        inLevel = juce::jmax (pk, inLevel.load (std::memory_order_relaxed) * 0.9f);
+    }
     scratchEvents.clear();
     analyzer.setSettings (readSettings(), scratchEvents);
     analyzer.push (monoBuf.data(), n, scratchEvents);
@@ -198,8 +212,8 @@ void AudioToMidiProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
                                : juce::MidiMessage::noteOff (channel, played);
         if (playInst) instrumentMidi.addEvent (msg, at);
         if (midiOut) midiMessages.addEvent (msg, at);
-        if (ev.on) keyboardState.noteOn (channel, played, ev.velocity / 127.0f);
-        else keyboardState.noteOff (channel, played, 0.0f);
+        if (ev.on) keyboardState.noteOn (kDisplayChannel, played, ev.velocity / 127.0f);
+        else keyboardState.noteOff (kDisplayChannel, played, 0.0f);
 
         if (record)
         {
@@ -242,15 +256,145 @@ void AudioToMidiProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
     }
     dryWrite = (dryWrite + n) % dl;
 
-    // --- mix with the hosted instrument ---
-    const float mix = pMix->load() * 0.01f;
-    if (playInst && host.isLoadedFast())
+    // --- on-screen keyboard + preview -> instrument ---
+    keyboardMidi.clear();
+    keyboardState.processNextMidiBuffer (keyboardMidi, 0, n, true);
+    for (const auto meta : keyboardMidi)
     {
-        buffer.applyGain (1.0f - mix);
-        host.process (buffer, instrumentMidi, mix);
+        const auto m = meta.getMessage();
+        if (m.getChannel() == kDisplayChannel) continue; // display only
+        instrumentMidi.addEvent (m, meta.samplePosition);
+        instrumentHoldSamples = (int) (currentSr * 4.0);
+    }
+    {
+        const juce::SpinLock::ScopedTryLockType tl (previewLock);
+        if (tl.isLocked() && previewSwapPending)
+        {
+            std::swap (previewIncoming, previewEvents);
+            previewSwapPending = false;
+            previewPos = 0;
+            previewIndex = 0;
+            previewStopRequest = false;
+        }
+    }
+    if (previewActive.load (std::memory_order_relaxed))
+    {
+        const bool stop = previewStopRequest.exchange (false);
+        if (! stop)
+            for (; previewIndex < previewEvents.size() && previewEvents[previewIndex].sample < previewPos + n; ++previewIndex)
+            {
+                const auto& e = previewEvents[previewIndex];
+                const int at = (int) juce::jlimit<juce::int64> (0, n - 1, e.sample - previewPos);
+                instrumentMidi.addEvent (e.on ? juce::MidiMessage::noteOn (e.channel, e.note, (juce::uint8) e.vel)
+                                              : juce::MidiMessage::noteOff (e.channel, e.note), at);
+                if (e.on) keyboardState.noteOn (kDisplayChannel, e.note, (float) e.vel / 127.0f);
+                else keyboardState.noteOff (kDisplayChannel, e.note, 0.0f);
+            }
+        previewPos += n;
+        if (stop || previewIndex >= previewEvents.size())
+        {
+            for (int ch = 1; ch <= 16; ++ch) instrumentMidi.addEvent (juce::MidiMessage::allNotesOff (ch), n - 1);
+            keyboardState.allNotesOff (kDisplayChannel);
+            previewActive = false;
+        }
+        instrumentHoldSamples = (int) (currentSr * 4.0);
     }
 
+    // --- mix with the instrument (VST3 or sampler) ---
+    renderInstrument (buffer, playInst, pMix->load() * 0.01f);
+    {
+        float pk = 0.0f;
+        for (int ch = 0; ch < numOut; ++ch) pk = juce::jmax (pk, buffer.getMagnitude (ch, 0, n));
+        outLevel = juce::jmax (pk, outLevel.load (std::memory_order_relaxed) * 0.9f);
+    }
+    instrumentHoldSamples = juce::jmax (0, instrumentHoldSamples - n);
+
     streamPos += n;
+}
+
+void AudioToMidiProcessor::renderInstrument (juce::AudioBuffer<float>& buffer, bool playInst, float mix)
+{
+    // The instrument runs while "Play instrument" is on, and for a few seconds after keyboard / preview notes
+    // (so an idle plug-in does not keep a heavy instrument busy).
+    const bool preview = instrumentHoldSamples > 0 || previewActive.load (std::memory_order_relaxed);
+    if (! playInst && ! preview) return;
+    if (playInst) buffer.applyGain (1.0f - mix);
+    const float gain = playInst ? mix : 1.0f;
+    if (useSampler()) sampler.render (buffer, instrumentMidi, gain);
+    else if (host.isLoadedFast()) host.process (buffer, instrumentMidi, gain);
+}
+
+//==============================================================================
+juce::String AudioToMidiProcessor::instrumentDisplayName() const
+{
+    if (useSampler()) return "Stemidi Sampler: " + sampler.describe();
+    return host.hasInstrument() ? host.getInstrumentName() : juce::String();
+}
+
+void AudioToMidiProcessor::startPreview (const std::vector<CapturedNote>& notes, double bpm, int channel, const juce::String& what, double maxSeconds)
+{
+    std::vector<PreviewEvent> ev;
+    if (notes.empty()) return;
+    double first = notes.front().startPpq;
+    for (auto& n : notes) first = std::min (first, n.startPpq);
+    const double spq = 60.0 / juce::jmax (1.0, bpm) * currentSr;
+    const auto limit = (juce::int64) (maxSeconds * currentSr);
+    for (auto& n : notes)
+    {
+        const auto on = (juce::int64) ((n.startPpq - first) * spq) + (juce::int64) (0.05 * currentSr);
+        if (on > limit) continue;
+        const auto off = juce::jmax (on + 1, (juce::int64) ((n.endPpq - first) * spq) + (juce::int64) (0.05 * currentSr));
+        ev.push_back ({ on, n.note, juce::jlimit (1, 127, n.velocity), true, juce::jlimit (1, 16, channel) });
+        ev.push_back ({ off, n.note, 0, false, juce::jlimit (1, 16, channel) });
+    }
+    std::stable_sort (ev.begin(), ev.end(), [] (const PreviewEvent& a, const PreviewEvent& b)
+                      { return a.sample != b.sample ? a.sample < b.sample : (! a.on && b.on); });
+    {
+        const juce::ScopedLock sl (previewNameLock);
+        previewName = what;
+    }
+    {
+        const juce::SpinLock::ScopedLockType sl (previewLock);
+        previewIncoming = std::move (ev);
+        previewSwapPending = true;
+    }
+    previewActive = true;
+}
+
+void AudioToMidiProcessor::startDemoPreview (bool drums)
+{
+    // a short phrase with chords, a melody and a bass line (or a drum groove)
+    std::vector<CapturedNote> n;
+    if (drums)
+    {
+        for (int bar = 0; bar < 2; ++bar)
+            for (int e = 0; e < 8; ++e)
+            {
+                const double t = bar * 4.0 + e * 0.5;
+                n.push_back ({ 42, e % 2 == 0 ? 96 : 70, t, t + 0.25 });
+                if (e == 0 || e == 5) n.push_back ({ 36, 110, t, t + 0.25 });
+                if (e == 2 || e == 6) n.push_back ({ 38, 105, t, t + 0.25 });
+            }
+        n.push_back ({ 49, 110, 8.0, 9.0 });
+        startPreview (n, 100.0, 10, "drum groove");
+        return;
+    }
+    const int chords[4][3] = { { 60, 64, 67 }, { 57, 60, 64 }, { 53, 57, 60 }, { 55, 59, 62 } }; // C Am F G
+    const int bass[4] = { 36, 33, 29, 31 };
+    for (int c = 0; c < 4; ++c)
+    {
+        const double t = c * 2.0;
+        for (int k : chords[c]) n.push_back ({ k, 84, t, t + 1.9 });
+        n.push_back ({ bass[c], 96, t, t + 1.9 });
+        n.push_back ({ chords[c][2] + 12, 100, t, t + 0.9 });
+        n.push_back ({ chords[c][1] + 12, 92, t + 1.0, t + 1.9 });
+    }
+    startPreview (n, 100.0, juce::jlimit (1, 16, (int) pMidiChannel->load()), "chord demo");
+}
+
+void AudioToMidiProcessor::stopPreview()
+{
+    if (previewActive.load()) previewStopRequest = true;
 }
 
 //==============================================================================
@@ -397,8 +541,40 @@ juce::String AudioToMidiProcessor::separateFile (const juce::File& file, StemSep
     r.rebuildDrums = stemOptions.rebuildDrums;
     r.cleanup = stemOptions.cleanup;
     r.cpuUse = stemOptions.cpuUse;
+    r.splitVocals = stemOptions.splitVocals;
+    r.chordModel = stemOptions.chordModel;
     return stems.start (r);
 }
+
+namespace
+{
+// Offline wrapper so the sampler renders through the same path as a VST3 instrument
+class SamplerProcessor : public juce::AudioProcessor
+{
+public:
+    explicit SamplerProcessor (std::unique_ptr<StemidiSampler> s)
+        : AudioProcessor (BusesProperties().withOutput ("Out", juce::AudioChannelSet::stereo(), true)), sampler (std::move (s)) {}
+    const juce::String getName() const override { return "Stemidi Sampler"; }
+    void prepareToPlay (double rate, int) override { sampler->prepare (rate); }
+    void releaseResources() override {}
+    void processBlock (juce::AudioBuffer<float>& b, juce::MidiBuffer& m) override { b.clear(); sampler->render (b, m, 1.0f); }
+    using AudioProcessor::processBlock;
+    double getTailLengthSeconds() const override { return 2.0; }
+    bool acceptsMidi() const override { return true; }
+    bool producesMidi() const override { return false; }
+    juce::AudioProcessorEditor* createEditor() override { return nullptr; }
+    bool hasEditor() const override { return false; }
+    int getNumPrograms() override { return 1; }
+    int getCurrentProgram() override { return 0; }
+    void setCurrentProgram (int) override {}
+    const juce::String getProgramName (int) override { return {}; }
+    void changeProgramName (int, const juce::String&) override {}
+    void getStateInformation (juce::MemoryBlock&) override {}
+    void setStateInformation (const void*, int) override {}
+private:
+    std::unique_ptr<StemidiSampler> sampler;
+};
+} // namespace
 
 juce::String AudioToMidiProcessor::renderStemWithInstrument (int stemIndex)
 {
@@ -407,18 +583,28 @@ juce::String AudioToMidiProcessor::renderStemWithInstrument (int stemIndex)
     if (stemIndex < 0 || stemIndex >= (int) list.size()) return "Unknown stem.";
     const auto st = list[(size_t) stemIndex];
     if (st.notes.empty()) return st.displayName() + " has no notes to play.";
-    auto state = host.saveState();
-    if (state == nullptr) return "Load an instrument in panel 2 first (for example Groove Agent SE for drums or HALion Sonic for bass and keys), pick the kit or preset, then try again.";
-
-    juce::PluginDescription desc;
-    if (auto* d = state->getFirstChildElement()) desc.loadFromXml (*d);
-    juce::String err;
     static constexpr double sr = 44100.0;
     static constexpr int block = 512;
-    auto inst = host.getFormatManager().createPluginInstance (desc, sr, block, err);
-    if (inst == nullptr) return "Could not open " + desc.name + ": " + err;
-    juce::MemoryBlock mb;
-    if (mb.fromBase64Encoding (state->getStringAttribute ("state"))) inst->setStateInformation (mb.getData(), (int) mb.getSize());
+    juce::PluginDescription desc;
+    std::unique_ptr<juce::AudioProcessor> inst;
+    if (useSampler())
+    {
+        if (! sampler.hasSample()) return "Drop a sample into the Sampler first (or switch the instrument source to VST3).";
+        inst = std::make_unique<SamplerProcessor> (sampler.clone());
+        desc.name = "Stemidi Sampler";
+    }
+    else
+    {
+        auto state = host.saveState();
+        if (state == nullptr) return "Load an instrument in panel 2 first (for example Groove Agent SE for drums or HALion Sonic for bass and keys), pick the kit or preset, then try again. You can also use the Sampler.";
+        if (auto* d = state->getFirstChildElement()) desc.loadFromXml (*d);
+        juce::String err;
+        auto pi = host.getFormatManager().createPluginInstance (desc, sr, block, err);
+        if (pi == nullptr) return "Could not open " + desc.name + ": " + err;
+        juce::MemoryBlock mb;
+        if (mb.fromBase64Encoding (state->getStringAttribute ("state"))) pi->setStateInformation (mb.getData(), (int) mb.getSize());
+        inst = std::move (pi);
+    }
 
     const auto& t = stems.getTempo();
     const double notesStartPpq = t.songTempoUsed ? 0.0 : stems.getLastRequest().startPpq;
@@ -438,7 +624,7 @@ juce::String AudioToMidiProcessor::renderStemWithInstrument (int stemIndex)
     rendering = true;
     setRenderStatus ("Rebuilding " + st.displayName() + " with " + desc.name + "...");
 
-    std::shared_ptr<juce::AudioPluginInstance> shared (inst.release());
+    std::shared_ptr<juce::AudioProcessor> shared (inst.release());
     auto aliveFlag = alive;
     renderPool.addJob ([this, aliveFlag, shared, st, notesStartPpq, samplesPerPpq, length, outFile, channel, stemIndex, name = desc.name]
     {
@@ -524,6 +710,8 @@ juce::String AudioToMidiProcessor::reprocessStems (double tempoOverrideBpm, doub
     r.rebuildDrums = stemOptions.rebuildDrums;
     r.cleanup = stemOptions.cleanup;
     r.cpuUse = stemOptions.cpuUse;
+    r.splitVocals = stemOptions.splitVocals;
+    r.chordModel = stemOptions.chordModel;
     r.tempoOverrideBpm = tempoOverrideBpm;
     r.downbeatOverrideSec = downbeatOverrideSec;
     r.deleteInputWhenDone = false;
@@ -611,6 +799,8 @@ juce::String AudioToMidiProcessor::separateRecordedAudio (StemSeparator::Model m
     r.rebuildDrums = stemOptions.rebuildDrums;
     r.cleanup = stemOptions.cleanup;
     r.cpuUse = stemOptions.cpuUse;
+    r.splitVocals = stemOptions.splitVocals;
+    r.chordModel = stemOptions.chordModel;
     return stems.start (r);
 }
 
@@ -684,6 +874,9 @@ void AudioToMidiProcessor::getStateInformation (juce::MemoryBlock& destData)
     so->setAttribute ("rebuild", stemOptions.rebuildDrums);
     so->setAttribute ("cleanup", (double) stemOptions.cleanup);
     so->setAttribute ("cpu", stemOptions.cpuUse);
+    so->setAttribute ("vocals", stemOptions.splitVocals);
+    so->setAttribute ("chords", stemOptions.chordModel);
+    root.addChildElement (sampler.saveState().release());
     copyXmlToBinary (root, destData);
 }
 
@@ -712,15 +905,20 @@ void AudioToMidiProcessor::setStateInformation (const void* data, int sizeInByte
         o.rebuildDrums = so->getBoolAttribute ("rebuild", true);
         o.cleanup = (float) so->getDoubleAttribute ("cleanup", 0.6);
         o.cpuUse = juce::jlimit (0, 2, so->getIntAttribute ("cpu", 1));
+        o.splitVocals = so->getBoolAttribute ("vocals", true);
+        o.chordModel = so->getBoolAttribute ("chords", true);
         auto apply = [this, o] { stemOptions = o; };
         if (juce::MessageManager::getInstance()->isThisTheMessageThread()) apply();
         else { auto aliveFlag = alive; juce::MessageManager::callAsync ([aliveFlag, apply] { if (*aliveFlag) apply(); }); }
     }
+    std::shared_ptr<juce::XmlElement> samplerXml;
+    if (auto* sx = root->getChildByName ("SAMPLER")) samplerXml = std::make_shared<juce::XmlElement> (*sx);
     std::shared_ptr<juce::XmlElement> stemsXml;
     if (auto* st = root->getChildByName ("Stems")) stemsXml = std::make_shared<juce::XmlElement> (*st);
 
-    auto apply = [this, notes, inst, stemsXml]
+    auto apply = [this, notes, inst, stemsXml, samplerXml]
     {
+        if (samplerXml != nullptr) sampler.restoreState (*samplerXml);
         if (stemsXml != nullptr && ! stems.isBusy())
         {
             std::vector<StemInfo> list;

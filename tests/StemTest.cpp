@@ -64,6 +64,9 @@ int main (int argc, char** argv)
     r.cpuUse = 2;
     r.cleanup = (float) juce::SystemStats::getEnvironmentVariable ("A2M_CLEANUP", "0.6").getDoubleValue();
     r.rebuildDrums = juce::SystemStats::getEnvironmentVariable ("A2M_REBUILD", "1") != "0";
+    r.splitVocals = juce::SystemStats::getEnvironmentVariable ("A2M_SPLIT_VOCALS", "1") != "0";
+    r.chordModel = juce::SystemStats::getEnvironmentVariable ("A2M_CHORDS", "1") != "0";
+    r.rebuildInstruments = juce::SystemStats::getEnvironmentVariable ("A2M_REBUILD_INST", "0") != "0";
     r.model = (argc > 3 && juce::String (argv[3]) == "6") ? StemSeparator::Model::SixStems : StemSeparator::Model::FourStems;
     r.bpm = 120.0;
     std::printf ("model folder: %s (installed=%d)\n", StemSeparator::getModelFolder().getFullPathName().toRawUTF8(),
@@ -97,7 +100,7 @@ int main (int argc, char** argv)
         std::printf ("  %-7s silent=%d mode=%-5s notes=%4d wav=%d mid=%d\n", s.name.toRawUTF8(), (int) s.silent, s.modeLabel.toRawUTF8(),
                      (int) s.notes.size(), (int) s.wavFile.existsAsFile(), (int) s.midiFile.existsAsFile());
         if (s.isDrumPiece()) { ++pieces; if (s.name == "kick") kickNotes = (int) s.notes.size(); if (s.name == "snare") snareNotes = (int) s.notes.size(); }
-        else ok += s.wavFile.existsAsFile() ? 1 : 0;
+        else if (! s.isPart()) ok += s.wavFile.existsAsFile() ? 1 : 0;
         if (s.name == "bass") bassNotes = (int) s.notes.size();
     }
     const bool all = r.outputFolder.getChildFile ("All stems.mid").existsAsFile();

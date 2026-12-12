@@ -4,6 +4,7 @@
 #include "NoteTools.h"
 #include "InstrumentHost.h"
 #include "stems/StemSeparator.h"
+#include "Sampler.h"
 
 class AudioToMidiProcessor : public juce::AudioProcessor,
                              private juce::ChangeListener
@@ -39,7 +40,24 @@ public:
     //==============================================================================
     juce::AudioProcessorValueTreeState apvts;
     InstrumentHost host;
-    juce::MidiKeyboardState keyboardState; // live display of generated notes
+    // On-screen keyboard: what you play (channel 1) goes to the instrument; detected / previewed notes are
+    // shown on channel 16 (display only).
+    juce::MidiKeyboardState keyboardState;
+    static constexpr int kDisplayChannel = 16;
+
+    // Built-in sampler (used instead of the VST3 instrument when "Instrument source" is Sampler)
+    StemidiSampler sampler;
+    bool useSampler() const noexcept { return pSource->load() > 0.5f; }
+    juce::String instrumentDisplayName() const; // message thread
+
+    // Preview: plays notes through the current instrument inside the plug-in (no Cubase transport needed)
+    void startPreview (const std::vector<CapturedNote>& notes, double bpm, int channel, const juce::String& what, double maxSeconds = 60.0);
+    void startDemoPreview (bool drums);
+    void stopPreview();
+    bool isPreviewing() const noexcept { return previewActive.load(); }
+    juce::String getPreviewName() const { const juce::ScopedLock sl (previewNameLock); return previewName; }
+    float getOutputLevel() const noexcept { return outLevel.load(); }
+    float getInputLevel() const noexcept { return inLevel.load(); }
 
     // Capture (message thread API)
     void drainCapture();                         // pull pending events from the audio thread
@@ -64,7 +82,7 @@ public:
     double getQuantizeGrid() const;
     struct StemOptions
     {
-        bool useSongTempo = true, alignToGrid = true, splitDrums = true, rebuildDrums = true;
+        bool useSongTempo = true, alignToGrid = true, splitDrums = true, rebuildDrums = true, splitVocals = true, chordModel = true;
         float cleanup = 0.6f;
         int cpuUse = 1;
     };
@@ -102,7 +120,22 @@ private:
     juce::AudioBuffer<float> dryDelay;
     int dryWrite = 0, latencySamples = 0;
 
-    juce::MidiBuffer instrumentMidi;
+    juce::MidiBuffer instrumentMidi, keyboardMidi;
+    std::atomic<float>* pSource = nullptr;
+
+    // preview (message thread -> audio thread hand-over under previewLock)
+    struct PreviewEvent { juce::int64 sample; int note; int vel; bool on; int channel; };
+    juce::SpinLock previewLock;
+    std::vector<PreviewEvent> previewIncoming, previewEvents; // incoming: message side, events: audio side
+    bool previewSwapPending = false;
+    std::atomic<bool> previewActive { false }, previewStopRequest { false };
+    juce::int64 previewPos = 0;
+    size_t previewIndex = 0;
+    juce::CriticalSection previewNameLock;
+    juce::String previewName;
+    int instrumentHoldSamples = 0;    // keeps the instrument running a little after keyboard / preview notes
+    std::atomic<float> outLevel { 0.0f }, inLevel { 0.0f };
+    void renderInstrument (juce::AudioBuffer<float>& buffer, bool playInst, float mix);
     int64_t streamPos = 0;
     double currentSr = 44100.0;
 

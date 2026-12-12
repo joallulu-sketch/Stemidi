@@ -12,14 +12,18 @@ public:
         setMouseCursor (juce::MouseCursor::DraggingHandCursor);
     }
     std::function<juce::StringArray()> getFiles;
+    std::function<void()> onDoubleClick; // drop into the Cubase project
     void paint (juce::Graphics&) override;
     void mouseDrag (const juce::MouseEvent&) override;
+    void mouseDoubleClick (const juce::MouseEvent&) override { if (isEnabled() && onDoubleClick) onDoubleClick(); }
+    void mouseEnter (const juce::MouseEvent&) override { hover = true; repaint(); }
+    void mouseExit (const juce::MouseEvent&) override { hover = false; repaint(); }
     void mouseUp (const juce::MouseEvent&) override { dragging = false; }
     void setLabel (const juce::String& t) { label = t; repaint(); }
 private:
     juce::String label;
     juce::Colour colour;
-    bool dragging = false;
+    bool dragging = false, hover = false;
 };
 
 class StemPanel : public juce::Component,
@@ -42,6 +46,12 @@ public:
     // MIDI for one stem (or all) written to temp files with the current quantize / position options
     juce::StringArray makeMidiFiles (int stemIndex /* -1 = all */);
 
+    // Double-click / "Drop all" into the Cubase project
+    void dropAudio (int stemIndex /* -1 = all */, bool rebuilt = false);
+    void dropMidi (int stemIndex /* -1 = all */);
+    void copyChords();
+    void previewStem (int stemIndex);
+
 private:
     struct Row : public juce::Component
     {
@@ -51,7 +61,7 @@ private:
         StemPanel& owner;
         int index;
         FileDragChip midiChip, audioChip, rebuiltChip;
-        juce::TextButton viewButton { "View" }, rebuildButton { "Rebuild..." };
+        juce::TextButton viewButton { "View" }, rebuildButton { "Rebuild..." }, previewButton { "Play" };
     };
 
     void timerCallback() override;
@@ -68,12 +78,15 @@ private:
     AudioToMidiProcessor& proc;
     juce::TextButton separateFileButton { "Separate Audio File..." }, separateRecButton { "Separate Recorded Audio" },
                      cancelButton { "Cancel" }, folderButton { "Show Folder" };
-    juce::ToggleButton recordAudio { "Record track audio while Capture is on" };
+    juce::ToggleButton recordAudio { "Record track audio during Capture" };
     juce::ComboBox modelBox, cpuBox;
     double progressValue = 0.0;
     juce::ProgressBar progressBar { progressValue };
     juce::Label stageLabel, recLabel;
-    FileDragChip allMidiChip { "Drag all MIDI", juce::Colour (0xff3fb6a8) }, allAudioChip { "Drag all audio", juce::Colour (0xfff2a33a) };
+    FileDragChip allMidiChip { "Drag all MIDI", juce::Colour (0xffffb02e) }, allAudioChip { "Drag all audio", juce::Colour (0xfff2a33a) };
+    juce::TextButton dropAllMidi { "Drop all MIDI into project" }, dropAllAudio { "Drop all audio into project" },
+                     chordsButton { "Chords to chord track" };
+    juce::ToggleButton splitVocals { "Split vocals (lead / harmonies / ad-libs)" }, chordModel { "Chord model" };
     juce::ToggleButton splitDrums { "Split drums" }, rebuildDrums { "Rebuild drums from their own hits" },
                        songTempo { "Use song tempo" }, alignBars { "Line up bars with Cubase" };
     juce::Label cleanupLabel { {}, "Clean up spill" }, tempoLabel, renderLabel;

@@ -24,14 +24,17 @@ int main (int argc, char** argv)
     {
         const juce::File dir { juce::String (argv[3]) };
         std::vector<StemInfo> list;
-        const char* names[] = { "vocals", "drums", "kick", "snare", "toms", "cymbals", "bass", "guitar", "piano", "other" };
+        const char* names[] = { "vocals", "lead vocals", "harmonies", "ad-libs", "drums", "kick", "snare", "toms", "cymbals", "bass", "guitar", "piano", "other" };
         int k = 0;
         for (auto* n : names)
         {
             StemInfo si; si.name = n;
             const bool piece = si.name == "kick" || si.name == "snare" || si.name == "toms" || si.name == "cymbals";
+            const bool vpart = si.name == "lead vocals" || si.name == "harmonies" || si.name == "ad-libs";
             if (piece) si.parent = "drums";
-            si.wavFile = dir.getChildFile ((piece ? "Drums - " : "") + si.displayName() + ".wav");
+            if (vpart) si.parent = "vocals";
+            si.wavFile = dir.getChildFile ((piece ? "Drums - " : vpart ? "Vocals - " : "") + si.displayName() + ".wav");
+            if (! si.wavFile.existsAsFile()) { si.wavFile = dir.getChildFile ("Drums.wav"); }
             const auto rb = dir.getChildFile ("Rebuilt " + si.displayName() + ".wav");
             if (rb.existsAsFile()) si.rebuiltFile = rb;
             if (! si.wavFile.existsAsFile()) continue;
@@ -39,7 +42,7 @@ int main (int argc, char** argv)
             StemSeparator::settingsForStem (si.name, {}, label);
             si.modeLabel = piece ? juce::String ("Drums") : label;
             si.channel = (si.name == "drums" || piece) ? 10 : 1;
-            si.silent = si.name == "vocals" && dir.getChildFile ("Vocals.mid").existsAsFile() == false;
+            si.silent = si.name == "ad-libs";
             if (! si.silent) for (int i = 0; i < 40 + 37 * k; ++i) si.notes.push_back ({ 40 + i % 20, 100, i * 0.25, i * 0.25 + 0.2 });
             list.push_back (std::move (si));
             ++k;
@@ -48,8 +51,16 @@ int main (int argc, char** argv)
         StemSeparator::Request last; last.audioFile = dir.getChildFile ("song.wav"); last.outputFolder = dir;
         proc.stems.setStems (std::move (list), dir, 120.0, 4, 4, t, last);
     }
+    if (const auto s = juce::SystemStats::getEnvironmentVariable ("A2M_SAMPLE", {}); s.isNotEmpty())
+    {
+        proc.sampler.load (juce::StringArray::fromTokens (s, ";", {}), false);
+        if (auto* prm = proc.apvts.getParameter ("instSource")) prm->setValueNotifyingHost (1.0f);
+    }
     std::unique_ptr<juce::AudioProcessorEditor> ed (proc.createEditor());
-    if (argc > 3) if (auto* e = dynamic_cast<AudioToMidiEditor*> (ed.get())) e->showStemsTab (true);
+    const int tab = juce::SystemStats::getEnvironmentVariable ("A2M_TAB", argc > 3 ? "1" : "0").getIntValue();
+    if (auto* e = dynamic_cast<AudioToMidiEditor*> (ed.get())) e->showTab (tab);
+    if (const auto sc = juce::SystemStats::getEnvironmentVariable ("A2M_SCALE", {}); sc.isNotEmpty())
+        ed->setSize ((int) (AudioToMidiEditor::kDesignW * sc.getFloatValue()), (int) (AudioToMidiEditor::kDesignH * sc.getFloatValue()));
     juce::MessageManager::getInstance()->runDispatchLoopUntil (300);
     auto img = ed->createComponentSnapshot (ed->getLocalBounds(), true, 2.0f);
     juce::File out (juce::String (argc > 1 ? argv[1] : "screenshot.png"));

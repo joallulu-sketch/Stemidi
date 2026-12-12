@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(Stemidi VERSION 1.2.0 LANGUAGES C CXX)
+project(Stemidi VERSION 1.3.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -39,6 +39,24 @@ endif()
 find_package(Threads REQUIRED)
 target_link_libraries(a2m_demucs PUBLIC Threads::Threads)
 
+# ML helpers (lead/backing vocal split, Basic Pitch note creation). No JUCE; ONNX Runtime is loaded at run time.
+add_library(a2m_ml STATIC Source/ml/LeadBacking.cpp Source/ml/Transcribe.cpp)
+target_include_directories(a2m_ml PRIVATE ${eigen_SOURCE_DIR})
+target_compile_features(a2m_ml PUBLIC cxx_std_17)
+target_compile_definitions(a2m_ml PRIVATE EIGEN_MPL2_ONLY _USE_MATH_DEFINES NOMINMAX)
+set_target_properties(a2m_ml PROPERTIES POSITION_INDEPENDENT_CODE ON)
+if(MSVC)
+  target_compile_options(a2m_ml PRIVATE /O2 /fp:fast /EHsc /wd4244 /wd4267 /wd4305)
+else()
+  target_compile_options(a2m_ml PRIVATE -O3 -fno-math-errno -fno-signed-zeros -freciprocal-math -fno-trapping-math)
+endif()
+target_link_libraries(a2m_ml PUBLIC Threads::Threads)
+
+# Basic Pitch model (Spotify, Apache-2.0), 230 KB, built into the plug-in
+juce_add_binary_data(a2m_binary SOURCES ThirdParty/basic-pitch/basicpitch_nmp.onnx)
+set_target_properties(a2m_binary PROPERTIES POSITION_INDEPENDENT_CODE ON)
+set(A2M_ML_SOURCES Source/ml/Ort.cpp Source/ml/MlModels.cpp)
+
 set(A2M_FORMATS VST3 Standalone)
 if(APPLE)
   list(APPEND A2M_FORMATS AU)
@@ -66,8 +84,12 @@ target_sources(Stemidi PRIVATE
   Source/PluginProcessor.cpp
   Source/PluginEditor.cpp
   Source/StemPanel.cpp
+  Source/SamplerPanel.cpp
+  Source/Theme.cpp
+  Source/ProjectDrop.cpp
   Source/stems/StemSeparator.cpp
-  Source/InstrumentHost.cpp)
+  Source/InstrumentHost.cpp
+  ${A2M_ML_SOURCES})
 
 target_compile_definitions(Stemidi PUBLIC
   JUCE_WEB_BROWSER=0
@@ -81,7 +103,7 @@ target_compile_definitions(Stemidi PUBLIC
   JUCE_USE_OGGVORBIS=1)
 
 target_link_libraries(Stemidi
-  PRIVATE juce::juce_audio_utils juce::juce_audio_processors a2m_demucs
+  PRIVATE juce::juce_audio_utils juce::juce_audio_processors a2m_demucs a2m_ml a2m_binary
   PUBLIC juce::juce_recommended_config_flags juce::juce_recommended_lto_flags juce::juce_recommended_warning_flags)
 
 # Offline accuracy test for the detector (no JUCE needed)
@@ -114,10 +136,22 @@ if(A2M_BUILD_SCREENSHOT)
   juce_add_console_app(A2MScreenshot PRODUCT_NAME "A2MScreenshot")
   juce_generate_juce_header(A2MScreenshot)
   target_sources(A2MScreenshot PRIVATE tests/Screenshot.cpp Source/PluginProcessor.cpp Source/PluginEditor.cpp Source/StemPanel.cpp
-    Source/stems/StemSeparator.cpp Source/InstrumentHost.cpp)
+    Source/SamplerPanel.cpp Source/Theme.cpp Source/ProjectDrop.cpp
+    Source/stems/StemSeparator.cpp Source/InstrumentHost.cpp ${A2M_ML_SOURCES})
   target_compile_definitions(A2MScreenshot PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_PLUGINHOST_VST3=1 JUCE_MODAL_LOOPS_PERMITTED=1
     JucePlugin_Name="Stemidi" JUCE_USE_MP3AUDIOFORMAT=1 JUCE_USE_FLAC=1 JUCE_USE_OGGVORBIS=1)
-  target_link_libraries(A2MScreenshot PRIVATE juce::juce_audio_utils juce::juce_audio_processors a2m_demucs PUBLIC juce::juce_recommended_config_flags)
+  target_link_libraries(A2MScreenshot PRIVATE juce::juce_audio_utils juce::juce_audio_processors a2m_demucs a2m_ml a2m_binary PUBLIC juce::juce_recommended_config_flags)
+endif()
+
+option(A2M_BUILD_PROC_TEST "Build the engine test (sampler, preview, chords, VST-XML)" OFF)
+if(A2M_BUILD_PROC_TEST)
+  juce_add_console_app(A2MProcTest PRODUCT_NAME "A2MProcTest")
+  juce_generate_juce_header(A2MProcTest)
+  target_sources(A2MProcTest PRIVATE tests/ProcTest.cpp Source/PluginProcessor.cpp Source/PluginEditor.cpp Source/StemPanel.cpp
+    Source/SamplerPanel.cpp Source/Theme.cpp Source/ProjectDrop.cpp Source/stems/StemSeparator.cpp Source/InstrumentHost.cpp ${A2M_ML_SOURCES})
+  target_compile_definitions(A2MProcTest PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_PLUGINHOST_VST3=1 JUCE_MODAL_LOOPS_PERMITTED=1
+    JucePlugin_Name="Stemidi" JUCE_USE_MP3AUDIOFORMAT=1 JUCE_USE_FLAC=1 JUCE_USE_OGGVORBIS=1)
+  target_link_libraries(A2MProcTest PRIVATE juce::juce_audio_utils juce::juce_audio_processors a2m_demucs a2m_ml a2m_binary PUBLIC juce::juce_recommended_config_flags)
 endif()
 
 # Stem separation test: separate a file, write stems + MIDI (needs a model file, see README)
@@ -125,7 +159,7 @@ option(A2M_BUILD_STEM_TEST "Build the stem separation test" OFF)
 if(A2M_BUILD_STEM_TEST)
   juce_add_console_app(A2MStemTest PRODUCT_NAME "A2MStemTest")
   juce_generate_juce_header(A2MStemTest)
-  target_sources(A2MStemTest PRIVATE tests/StemTest.cpp Source/stems/StemSeparator.cpp)
+  target_sources(A2MStemTest PRIVATE tests/StemTest.cpp Source/stems/StemSeparator.cpp ${A2M_ML_SOURCES})
   target_compile_definitions(A2MStemTest PRIVATE JUCE_MODAL_LOOPS_PERMITTED=1 JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_USE_MP3AUDIOFORMAT=1 JUCE_USE_FLAC=1 JUCE_USE_OGGVORBIS=1)
-  target_link_libraries(A2MStemTest PRIVATE juce::juce_audio_utils a2m_demucs PUBLIC juce::juce_recommended_config_flags)
+  target_link_libraries(A2MStemTest PRIVATE juce::juce_audio_utils a2m_demucs a2m_ml a2m_binary PUBLIC juce::juce_recommended_config_flags)
 endif()
