@@ -88,6 +88,7 @@ inline std::string separate (const juce::File& modelFile, const float* left, con
         if (juce::SystemStats::getEnvironmentVariable ("A2M_ACCEL", "1") == "0") tryAccelerator = false;
         ml::Session session (modelFile, juce::jmax (1, threads), tryAccelerator, true);
         const int parallel = 1;
+        std::fprintf (stderr, "BS-RoFormer: %s, %d threads\n", session.usesAccelerator() ? "Core ML accelerator" : "CPU", threads);
         overlap = juce::jlimit (1, 8, overlap);
         const int step = kChunk / overlap, border = kChunk - step, fade = kChunk / 10;
         const int total = len + 2 * border;

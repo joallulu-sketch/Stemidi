@@ -1,0 +1,47 @@
+name: ARA2 test and speed (Apple silicon)
+on:
+  push:
+    branches: [ ara2-arm ]
+  workflow_dispatch:
+jobs:
+  ara:
+    runs-on: macos-15
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - run: sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize
+      - name: Build (arm64)
+        run: |
+          brew install ninja ffmpeg >/dev/null
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DA2M_BUILD_ROFORMER_TEST=ON -DA2M_BUILD_ARA_TEST=ON
+          cmake --build build --target Stemidi_VST3 A2MAraTest A2MRoformerTest --parallel 3
+      - name: Test audio (MUSDB18 7 s previews)
+        run: |
+          python3 -m venv venv && . venv/bin/activate && pip install --quiet musdb numpy scipy
+          python3 - <<'PY'
+          import musdb, numpy as np, scipy.io.wavfile as wf
+          tr = musdb.DB(root='musdb7', download=True, subsets='test').tracks
+          wf.write('ara_mix.wav', 44100, tr[0].audio.astype(np.float32))
+          wf.write('ara_vocals.wav', 44100, tr[0].targets['vocals'].audio.astype(np.float32))
+          long = np.concatenate([t.audio for t in tr[:9]]).astype(np.float32)
+          wf.write('long_mix.wav', 44100, long)
+          print('long clip seconds', len(long) / 44100)
+          PY
+      - name: Models
+        run: |
+          mkdir -p models
+          curl -fLsS -o models/bs_roformer_sw_6stem_fp16.onnx https://huggingface.co/elicwhite/bs-roformer-sw-6stem-onnx/resolve/a744f80957374e1735ad70fa122670b7961da8cc/bs_roformer_sw_6stem_fp16.onnx
+          curl -fLsS https://github.com/microsoft/onnxruntime/releases/download/v1.32.0/onnxruntime-osx-arm64-1.32.0.tgz | tar xz
+          cp onnxruntime-osx-arm64-1.32.0/lib/libonnxruntime.1.32.0.dylib models/
+      - name: ARA2 host test (CPU)
+        timeout-minutes: 30
+        run: |
+          export A2M_MODEL_DIR="$PWD/models" A2M_ACCEL=0
+          ./build/A2MAraTest_artefacts/Release/A2MAraTest build/Stemidi_artefacts/Release/VST3/Stemidi.vst3 ara_mix.wav ara_vocals.wav
+      - name: Speed, 63 s of music, CPU
+        timeout-minutes: 30
+        run: A2M_ACCEL=0 A2M_QUICK=1 ./build/A2MRoformerTest_artefacts/Release/A2MRoformerTest models/libonnxruntime.1.32.0.dylib models/bs_roformer_sw_6stem_fp16.onnx models long_mix.wav 2
+      - name: Speed, 63 s of music, Core ML (GPU / Neural Engine)
+        if: always()
+        timeout-minutes: 40
+        run: A2M_QUICK=1 ./build/A2MRoformerTest_artefacts/Release/A2MRoformerTest models/libonnxruntime.1.32.0.dylib models/bs_roformer_sw_6stem_fp16.onnx models long_mix.wav 2
