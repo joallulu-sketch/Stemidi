@@ -71,6 +71,7 @@ jobs:
         if: runner.os != 'Windows'
         shell: bash
         run: |
+          if [ "$RUNNER_OS" = "Linux" ]; then sudo apt-get install -y -qq ffmpeg; else brew install ffmpeg >/dev/null; fi
           python3 -m pip install --quiet musdb numpy scipy || python3 -m pip install --quiet --break-system-packages musdb numpy scipy
           python3 - <<'PY'
           import musdb, numpy as np, scipy.io.wavfile as wf
