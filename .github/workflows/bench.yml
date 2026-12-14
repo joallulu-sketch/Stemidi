@@ -1,5 +1,8 @@
 name: Speed benchmark (Apple silicon)
-on: workflow_dispatch
+on:
+  push:
+    branches: [ bench ]
+  workflow_dispatch:
 jobs:
   bench:
     runs-on: macos-15
