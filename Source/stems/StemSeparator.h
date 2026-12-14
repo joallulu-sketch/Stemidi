@@ -37,7 +37,7 @@ class StemSeparator : private juce::Thread,
                       public juce::ChangeBroadcaster
 {
 public:
-    enum class Model { FourStems = 0, SixStems = 1, DrumPieces = 2 };
+    enum class Model { FourStems = 0, SixStems = 1, DrumPieces = 2, Fast = 3 };
 
     struct Request
     {
@@ -93,8 +93,8 @@ public:
     static bool isModelInstalled (Model);
     static bool isModelFileName (const juce::File&);
     static juce::String installModelFile (const juce::File& source); // empty = ok
-    static juce::StringArray modelNames() { return { "4 stems: vocals, drums, bass, other",
-                                                     "6 stems: + guitar, piano" }; }
+    static juce::StringArray modelNames() { return { "Detail: 4 stems",
+                                                     "Detail: 6 with guitar + piano", "Fast: 4 stems" }; }
 
     // Detection settings used for each stem
     static int threadsFor (int cpuUse)

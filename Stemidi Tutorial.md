@@ -1,6 +1,6 @@
 # Stemidi Tutorial
 
-Stemidi 1.3 for Cubase 14 (Mac and Windows)
+Stemidi 1.4 for Cubase 14 (Mac and Windows)
 
 This guide walks you through everything Stemidi can do, one step at a time. You don't need any experience with MIDI conversion or stem separation. Each section starts with what you'll get, then shows you how to get it.
 
@@ -10,10 +10,10 @@ This guide walks you through everything Stemidi can do, one step at a time. You 
 
 Stemidi is a plugin that sits on a track in Cubase. It does three main jobs:
 
-1. **Splits a finished song into separate parts ("stems").** You get vocals, drums, bass and "other" (everything else). With the 6-stem model you also get guitar and piano. Drums can be split again into kick, snare, toms and cymbals, and vocals into **lead vocals, harmonies and ad-libs**.
+1. **Splits a finished song into separate parts ("stems").** You get vocals, drums, bass and "other" (everything else). With the 6-stem model you also get guitar and piano. Drums can be split again into kick, snare, toms and cymbals.
 2. **Turns audio into MIDI.** Every stem, or any audio track, becomes MIDI notes you can edit, quantize, or play with a different instrument.
 3. **Replaces the sound with a real instrument.** It plays the notes through any VST instrument, such as Groove Agent SE for drums or HALion Sonic for bass and keys, or through its own **Sampler** built from any sound you drop in. You can preview the result inside Stemidi, then render a brand-new, spill-free audio file of that part.
-4. **Puts the results straight into your project.** Double-click a stem, or press **Drop all audio into project** / **Drop all MIDI into project**, and everything lands at the right position. Chords played by the instruments can go onto Cubase's chord track.
+4. **Puts the results straight into your project.** Double-click a stem, or press **Copy audio** / **Import MIDI**, and everything lands at the right position. Chords played by the instruments can go onto Cubase's chord track.
 
 Typical uses:
 
@@ -49,8 +49,6 @@ The first time you split a song, Stemidi downloads its separation models. After 
 | 4-stem model | 84 MB | First time you separate a song |
 | 6-stem model | 55 MB | Only if you pick the 6-stem option |
 | Drum-split model | 167 MB | First time you separate with **Split drums** on |
-| Model runtime (ONNX Runtime by Microsoft) | 39 MB (Mac) / 97 MB (Windows) | First time you use **Split vocals** or **Chord model** |
-| Vocal model (UVR Karaoke 2) | 53 MB | First time you separate with **Split vocals** on |
 
 The chord model (Spotify's Basic Pitch) is built into the plugin, so it needs no download of its own.
 
@@ -65,62 +63,15 @@ They are saved in these folders:
 
 ## 3. A quick tour of the window
 
-![Stemidi boombox](https://raw.githubusercontent.com/joallulu-sketch/Stemidi/main/docs/screenshot-boombox.png)
+**Fast: 4 stems** uses [Spleeter](https://huggingface.co/Best-Practice/spleeter-4stems-onnx) for one vocal track, drums, bass and other instruments. The first run downloads about 79 MB of weights plus the runtime if missing. Choose Detail for Demucs, or Detail: 6 for separate guitar and piano. Split drums and drum rebuilding are optional. Speed depends on song length, computer and settings. For native Apple silicon, run Cubase outside Rosetta.
 
-Stemidi looks like a black-and-gold 80s boombox, and every knob, key and switch on it works. You can make the window bigger or smaller by dragging its bottom-right corner; everything scales together.
+**After dragging:** Insert Stemidi on a destination audio track to hear Gain and Gate live. Gate starts off at -80 dB. Raise it gently until quiet spill recedes. It cannot isolate simultaneous sounds. Adjust imported MIDI directly in Cubase. To revise the detection or cleanup, use Apply changes in the original instance and drag the revised parts back. Files already in Cubase are not linked to the plug-in.
 
-### The keys on top
-
-| Key | What it does |
-|---|---|
-| **REC** | Capture: records the detected notes while Cubase plays (the red light shows it's on). |
-| **PLAY** | Plays the captured notes (or a short demo) through the current instrument, right inside Stemidi. |
-| **STOP** | Stops the preview. |
-| **EJECT** | Clears the captured notes. |
-| **CAPTURE / STEMS / SAMPLER** | Switch what the cassette window shows. |
-
-### The speakers, meters and dial
-
-The speaker cones move with Stemidi's output, the two VU meters show the input and output level, and the tuning dial shows the tempo, the note being detected or played, and which instrument is playing.
-
-### Panel 1: Detect Notes (the gold knobs)
-
-This panel controls how audio becomes notes. Turn a knob by dragging up or down.
-
-| Control | In plain words |
-|---|---|
-| Mode menu | **Mono** = one note at a time (bass, vocals, lead). **Poly** = chords (piano, guitar). **Drums** = drum hits. |
-| Threshold | How loud a sound must be before it counts. Raise it if background noise creates notes. |
-| Sensitivity | How eager it is to find notes. Higher catches soft notes; lower removes extra notes. |
-| Min Length | Ignores notes shorter than this (removes tiny glitches). |
-| Dynamics | 0 = every note equally loud. Higher = notes follow how hard they were played. |
-| Lowest / Highest | The pitch range to look in. Narrow it to the instrument (for example E0 to G3 for bass). |
-| Max Voices | Poly mode only: the most notes in one chord. |
-| Transpose | Moves all notes up or down in semitones (12 = one octave). |
-
-### Panel 2: Instrument (the strip below)
-
-- **Source menu**: **VST3 instrument** (HALion Sonic, Groove Agent SE, any VST3) or **Stemidi Sampler** (see Tutorial J).
-- **Choose Instrument**: loads any VST instrument inside Stemidi. The first time, choose **Scan for plug-ins...** and let it finish.
-- **Open Editor**: opens the instrument's own window, where you pick a kit or preset.
-- **Preview**: plays a short chord-and-melody phrase so you can hear the instrument before you use it.
-- **Play instrument**: lets the detected notes play the instrument.
-- **Send MIDI out**: also sends the notes out of the plugin.
-- **Mix**: 0 = only the original audio, 100 = only the instrument.
-- **MIDI Ch**: the MIDI channel used.
-- **The keyboard** at the bottom is playable: click the keys to try the instrument or sampler.
-
-### The cassette window
-
-- **CAPTURE** records notes while Cubase plays and lets you drag them, or double-click to put them into the project. See Tutorial F.
-- **STEMS** splits songs into stems, cleans them, detects tempo and puts audio and MIDI into your project. Most of this guide is about this tab.
-- **SAMPLER** turns any sound you drop in into a playable instrument. See Tutorial J.
-
----
+Start on Separate stems. The top row switches to Audio to MIDI or Sampler. Drag a knob vertically, or double-click its value and type a number. Capture records detected notes, Play auditions them, Stop ends preview and Clear clears the notes.
 
 ## 4. Tutorial A: Split a song into stems and MIDI
 
-This is the main feature. Plan about 1 to 3 times the song's length for the first run. Re-processing the same song later takes seconds.
+This is the main feature. Try a short section first.
 
 ### Step 1: Put Stemidi on a track
 
@@ -137,12 +88,11 @@ Set the options on the second row:
 | Option | Recommended | What it does |
 |---|---|---|
 | Model menu | **4 stems** for best quality | Pick **6 stems** if you need guitar and piano separately. |
-| CPU menu | **Balanced** | **Light** keeps Cubase fully responsive. **Fastest** finishes sooner. |
-| Split vocals (lead / harmonies / ad-libs) | On | Splits the vocals into Lead vocals, Harmonies and Ad-libs (see Tutorial H). |
-| Chord model | On | Uses Spotify's Basic Pitch for piano, guitar, other and harmonies: much more accurate chords (see Tutorial I). |
-| Split drums | On | Also makes Kick, Snare, Toms and Cymbals stems. |
-| Rebuild drums from their own hits | On | Makes spill-free drum stems (see Tutorial C). |
-| Clean up spill | 60% | Removes bleed from other instruments. See the guide below. |
+| CPU menu | **Fastest** | **Light** keeps Cubase fully responsive. **Fastest** finishes sooner. |
+| Chord model | On | Uses Spotify's Basic Pitch for piano, guitar, other: much more accurate chords (see Tutorial I). |
+| Split drums | Off | Also makes Kick, Snare, Toms and Cymbals stems. |
+| Rebuild drum hits | Off | Makes spill-free drum stems (see Tutorial C). |
+| Clean up spill | 80% | Removes bleed from other instruments. See the guide below. |
 | Use song tempo | On | Detects the song's own tempo. |
 | Line up bars with Cubase | On | Makes the song's first beat land exactly on a bar line. |
 
@@ -205,9 +155,9 @@ Look at the tempo line, for example "Tempo 120.0 BPM, 4/4 (song)".
 
 | You want | Do this |
 |---|---|
-| Every stem's audio in the project | Click **Drop all audio into project**, then click an empty spot in Cubase's Project window and press **Cmd+V** (Mac) or **Ctrl+V** (Windows). Each stem lands on its own new track at the right bar. |
+| Every stem's audio in the project | Click **Copy audio**, then click an empty spot in Cubase's Project window and press **Cmd+V** (Mac) or **Ctrl+V** (Windows). Each stem lands on its own new track at the right bar. |
 | One stem's audio | **Double-click** its **Audio** (or **Rebuilt**) chip, then press **Cmd+V / Ctrl+V** in the Project window. |
-| Every stem's MIDI | Click **Drop all MIDI into project**. Stemidi writes one MIDI file with a track per stem, at the right positions, and copies its location. In Cubase choose **File > Import > MIDI File...**, paste the location (Mac: **Cmd+Shift+G**, then **Cmd+V**), and answer **No** when Cubase asks about a new project. |
+| Every stem's MIDI | Click **Import MIDI**. Stemidi writes one MIDI file with a track per stem, at the right positions, and copies its location. In Cubase choose **File > Import > MIDI File...**, paste the location (Mac: **Cmd+Shift+G**, then **Cmd+V**), and answer **No** when Cubase asks about a new project. |
 | One stem's MIDI | **Double-click** its **MIDI** chip, then import it the same way. |
 | The song's chords on Cubase's chord track | Click **Chords to chord track**, add a **Chord Track** in Cubase (**Project > Add Track > Chord**), click the Project window and press **Cmd+V / Ctrl+V**. |
 
@@ -260,10 +210,10 @@ This turns down sounds in a stem that clearly belong to another instrument. Soun
 |---|---|
 | 0% | Off. Raw separation. |
 | 30-50% | Gentle. Best for vocals and acoustic songs. |
-| **60% (default)** | Good balance for most songs. |
+| **60%** | Good balance for most songs. |
 | 80-100% | Strongest. For very busy mixes. Listen for thin or "watery" sound. |
 
-You can change the slider after a separation and click **Re-process**. It reuses the saved separation, so it takes seconds.
+You can change the slider after a separation and click **Apply changes**. It reuses the saved separation, so it takes seconds.
 
 ### Tool 2: Rebuild drums from their own hits
 
@@ -289,7 +239,7 @@ Tempo detection is right for most songs. When it isn't, the error is usually one
 
 Each button re-processes using the saved stems, so the MIDI and audio update in seconds. After fixing, set the Cubase project tempo to the new number, delete the old parts, and drag the new ones in again at bar 1.
 
-If you'd rather keep your Cubase project tempo, turn **Use song tempo** off and click **Re-process**.
+If you'd rather keep your Cubase project tempo, turn **Use song tempo** off and click **Apply changes**.
 
 ---
 
@@ -332,12 +282,12 @@ Use this for a single recorded instrument, for example a bass DI track or a voca
    - **Poly** for keys or guitar chords
    - **Drums** for a drum track
 3. Optional: load an instrument in **panel 2** and set **Instrument Mix** to 100 to hear it replace the track live.
-4. Press the **CAPTURE** key, then press **REC** so its light is on.
+4. Press the **CAPTURE** key, then press **Capture** so its light is on.
 5. Play the section in Cubase. Notes appear in the piano roll.
 6. Optional: pick a **Quantize** value. Leave **Keep project position** on.
 7. Drag the gold **DRAG MIDI** button onto an instrument track at **bar 1**, double-click it (or click **Drop into project**) to import it at its position, or click **Export .mid**.
 
-**EJECT** wipes the captured notes so you can try again with different settings. **PLAY** plays them through the current instrument.
+**Clear** wipes the captured notes so you can try again with different settings. **PLAY** plays them through the current instrument.
 
 **Analyse Audio File** converts a whole audio file at once, without playing it.
 
@@ -349,7 +299,7 @@ You don't have to find the original song file. Stemidi can record what Cubase pl
 
 1. Put **Stemidi** on the audio track that holds the song.
 2. In the **STEMS** tab, turn on **Record track audio during Capture**.
-3. Press **REC** on top.
+3. Press **Capture** on top.
 4. Play the song in Cubase from start to end without stopping or jumping. The "Recorded" timer counts up.
 5. Back in **STEMS**, click **Separate Recorded Audio**.
 
@@ -357,33 +307,19 @@ The stems and MIDI keep the exact project position where you started playing, so
 
 ---
 
-## 11. Tutorial H: Lead vocals, harmonies and ad-libs
+## 11. Tutorial H: Revise a track
 
-With **Split vocals** on, the Vocals stem is split again:
+**Fast: 4 stems** uses [Spleeter](https://huggingface.co/Best-Practice/spleeter-4stems-onnx) for one vocal track, drums, bass and other instruments. The first run downloads about 79 MB of weights plus the runtime if missing. Choose Detail for Demucs, or Detail: 6 for separate guitar and piano. Split drums and drum rebuilding are optional. Speed depends on song length, computer and settings. For native Apple silicon, run Cubase outside Rosetta.
 
-| Stem | What's in it |
-|---|---|
-| **Lead vocals** | The main singer. Mono MIDI of the melody. |
-| **Harmonies** | Backing voices that sing together with the lead. Chord MIDI, so stacked harmonies come out as chords. |
-| **Ad-libs** | Backing phrases that happen between or around the lead lines (shouts, echoes, call-and-response). |
-
-How it works: a karaoke model (UVR Karaoke 2) separates the lead voice from the backing voices. Stemidi then checks, phrase by phrase, whether a backing phrase is sung together with the lead (harmony) or on its own (ad-lib). In our test song the lead came out with very little backing left in it, and the backing vocals came out about 15 dB cleaner than in the plain Vocals stem.
-
-Tips:
-
-- If a song has no ad-libs, that row is marked "silent". That's expected.
-- Vocals are kept natural: Stemidi doesn't "rebuild" voices, because that would remove breaths and consonants.
-- Turn **Split vocals** off to save time if you only need one vocal stem.
-
----
+**After dragging:** Insert Stemidi on a destination audio track to hear Gain and Gate live. Gate starts off at -80 dB. Raise it gently until quiet spill recedes. It cannot isolate simultaneous sounds. Adjust imported MIDI directly in Cubase. To revise the detection or cleanup, use Apply changes in the original instance and drag the revised parts back. Files already in Cubase are not linked to the plug-in.
 
 ## 12. Tutorial I: Chords, cleaner instruments and rebuilding them
 
 ### Chords that sound right
 
-With **Chord model** on, piano, guitar, "other" (synths, brass, strings, organ) and harmonies are transcribed with Spotify's Basic Pitch model. In our tests it found piano notes about 50% more accurately than the live detector (score 0.79 vs 0.52), guitar 0.63 vs 0.42 and brass 0.42 vs 0.22. Bass and lead lines still use Stemidi's own detector, which is better for single-note lines.
+With **Chord model** on, piano, guitar, "other" (synths, brass, strings, organ) are transcribed with Spotify's Basic Pitch model. In our tests it found piano notes about 50% more accurately than the live detector (score 0.79 vs 0.52), guitar 0.63 vs 0.42 and brass 0.42 vs 0.22. Bass and lead lines still use Stemidi's own detector, which is better for single-note lines.
 
-Slow, soft-starting sounds (sustained strings and pads) are the hardest for any transcriber. If a pad's MIDI looks thin, turn **Chord model** off and click **Re-process** to compare.
+Slow, soft-starting sounds (sustained strings and pads) are the hardest for any transcriber. If a pad's MIDI looks thin, turn **Chord model** off and click **Apply changes** to compare.
 
 ### Bleed removal for bass, piano, guitar, synths and brass
 
@@ -449,11 +385,10 @@ Stemidi is built to use as little processing power as possible, and you can help
   - **Balanced** uses half your cores.
   - **Fastest** finishes soonest.
   - Separation always runs at low priority. On your M1 it prefers the efficiency cores.
-- **Re-process instead of re-separating.** Changing cleanup, tempo or drum options reuses the saved separation and takes seconds.
+- **Apply changes instead of re-separating.** Changing cleanup, tempo or drum options reuses the saved separation and takes seconds.
 - **Bypass Stemidi** (the power button on the insert) on tracks where you aren't detecting notes.
 - **Close the Stemidi window** when you don't need it. A closed or idle window costs almost nothing.
 - The instrument in panel 2 only runs while **Play instrument** is on, or for a few seconds after you preview or play the keyboard.
-- **Split vocals** and **Chord model** add some time to a separation (about a minute or two for a 4-minute song on an M1). Turn them off when you don't need them.
 - If Cubase's performance meter spikes during live playback, raise the audio buffer size: **Studio > Studio Setup > your audio device > Control Panel**.
 
 ---
@@ -469,7 +404,7 @@ Stemidi is built to use as little processing power as possible, and you can help
 | Tempo is half or double | Press **/2** or **x2** (Tutorial D). |
 | Too many extra notes | Lower **Sensitivity**, raise **Threshold** or **Min Length**, or narrow **Lowest/Highest**. |
 | Notes missing | Raise **Sensitivity** or lower **Threshold**. |
-| A stem sounds thin or watery | Lower **Clean up spill** to 30-40% and click **Re-process**. |
+| A stem sounds thin or watery | Lower **Clean up spill** to 30-40% and click **Apply changes**. |
 | Still hear other instruments in a drum stem | Raise **Clean up spill**, or use the **Rebuilt** chip instead of **Audio**. |
 | Rebuilt with an instrument is silent | Load a kit or preset in the instrument and check the MIDI channel (10 for drums). |
 | Cubase stutters while separating | Set the CPU menu to **Light**. |
@@ -487,7 +422,7 @@ Stemidi is built to use as little processing power as possible, and you can help
 2. Press **STEMS** and drop a song on the window.
 3. Wait for the stems.
 4. Set the Cubase tempo to the number shown.
-5. Click **Drop all audio into project** and press Cmd+V / Ctrl+V in Cubase. Click **Drop all MIDI into project** and import the file it made.
+5. Click **Copy audio** and press Cmd+V / Ctrl+V in Cubase. Click **Import MIDI** and import the file it made.
 6. Press **Play** on a stem to hear it with a new sound. Use **Rebuild...** to re-record any part with Groove Agent SE, HALion Sonic or the Sampler.
 7. If the tempo feels wrong, press **/2**, **x2**, **< Beat** or **Beat >**.
 

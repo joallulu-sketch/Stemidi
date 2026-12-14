@@ -123,6 +123,13 @@ AudioToMidiEditor::AudioToMidiEditor (AudioToMidiProcessor& p)
     : AudioProcessorEditor (&p), proc (p), dial (p), dragSource (p), noteView (p), stemPanel (p), samplerPanel (p),
       keyboard (p.keyboardState, juce::MidiKeyboardComponent::horizontalKeyboard)
 {
+    const juce::Colour teal (0xff55deca);
+    lnf.setColour (juce::TextButton::buttonColourId, juce::Colour (0xff354250));
+    lnf.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xff126b64));
+    lnf.setColour (juce::ComboBox::backgroundColourId, juce::Colour (0xff303e4c));
+    lnf.setColour (juce::Slider::rotarySliderFillColourId, teal);
+    lnf.setColour (juce::Slider::trackColourId, teal);
+    lnf.setColour (juce::ToggleButton::tickColourId, teal);
     setLookAndFeel (&lnf);
     body.setLookAndFeel (&lnf);
     addAndMakeVisible (body);
@@ -149,11 +156,10 @@ AudioToMidiEditor::AudioToMidiEditor (AudioToMidiProcessor& p)
     stemsTab.onClick = [this] { if (stemsTab.getToggleState()) showTab (1); };
     samplerTab.onClick = [this] { if (samplerTab.getToggleState()) showTab (2); };
 
-    body.addAndMakeVisible (leftSpeaker);
-    body.addAndMakeVisible (rightSpeaker);
-    body.addAndMakeVisible (vuIn);
-    body.addAndMakeVisible (vuOut);
-    body.addAndMakeVisible (dial);
+    setupKnob (trackGain, "liveTrim", "Gain (dB)");
+    setupKnob (trackGate, "liveGate", "Gate (dB)");
+    trackGate.slider.setTooltip ("Minimum = off. Raise to reduce low-level spill between phrases on this track.");
+    trackGain.slider.setTooltip ("Output gain on this Cubase track. Double-click to reset.");
 
     modeBox.addItemList (AudioToMidiProcessor::modeNames(), 1);
     body.addAndMakeVisible (modeBox);
@@ -226,7 +232,7 @@ AudioToMidiEditor::AudioToMidiEditor (AudioToMidiProcessor& p)
     body.addChildComponent (samplerPanel);
     samplerPanel.onStatus = [this] (const juce::String& m) { setStatus (m); };
     samplerPanel.onSourceChanged = [this] { updateInstrumentLabel(); };
-    showTab (0);
+    showTab (1);
 
     keyboard.setAvailableRange (21, 108);
     keyboard.setMidiChannel (1);
@@ -240,18 +246,18 @@ AudioToMidiEditor::AudioToMidiEditor (AudioToMidiProcessor& p)
     body.addAndMakeVisible (keyboard);
 
     status.setColour (juce::Label::textColourId, lcdText);
-    status.setFont (font (12.5f, false));
+    status.setFont (font (16.0f, false));
     body.addAndMakeVisible (status);
 
     proc.host.addChangeListener (this);
     updateInstrumentLabel();
-    setStatus ("Latency " + juce::String (proc.getLatencySamples()) + " samples (compensated by Cubase). Play the keyboard to hear the instrument.");
+    setStatus ("Live gain and gate affect this track. For a new export, click Apply changes and drag the revised files.");
 
     setResizable (true, true);
-    setResizeLimits (kDesignW / 2, kDesignH / 2, kDesignW * 2, kDesignH * 2);
+    setResizeLimits (952, 689, kDesignW * 2, kDesignH * 2);
     if (auto* c = getConstrainer()) c->setFixedAspectRatio ((double) kDesignW / kDesignH);
-    setSize (juce::roundToInt (kDesignW * 0.82f), juce::roundToInt (kDesignH * 0.82f));
-    startTimerHz (25);
+    setSize (juce::roundToInt (kDesignW * 0.96f), juce::roundToInt (kDesignH * 0.96f));
+    startTimerHz (12);
 }
 
 AudioToMidiEditor::~AudioToMidiEditor()
@@ -264,14 +270,20 @@ AudioToMidiEditor::~AudioToMidiEditor()
 
 void AudioToMidiEditor::setupKnob (Knob& k, const juce::String& paramId, const juce::String& text)
 {
-    k.slider.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 62, 15);
+    k.slider.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 84, 23);
     body.addAndMakeVisible (k.slider);
     k.label.setText (text, juce::dontSendNotification);
     k.label.setJustificationType (juce::Justification::centred);
-    k.label.setColour (juce::Label::textColourId, goldLight);
-    k.label.setFont (font (11.5f));
+    k.label.setColour (juce::Label::textColourId, juce::Colour (0xffe1edf6));
+    k.label.setFont (font (14.5f));
     body.addAndMakeVisible (k.label);
     k.att = std::make_unique<SliderAtt> (proc.apvts, paramId, k.slider);
+    k.slider.onDragEnd = [this, paramId]
+    {
+        if (paramId.startsWith ("live")) setStatus ("Live processing on this track only. Insert Stemidi on each imported track you want to adjust.");
+        else if (paramId == "mix" || paramId == "midiChannel") setStatus ("Mix affects the loaded instrument. MIDI channel sets the output channel.");
+        else setStatus ("New settings affect live detection. For existing stems, choose Apply changes and drag the new files.");
+    };
 }
 
 void AudioToMidiEditor::paint (juce::Graphics& g)
@@ -289,197 +301,76 @@ void AudioToMidiEditor::resized()
 
 void AudioToMidiEditor::paintBody (juce::Graphics& g)
 {
-    const auto W = (float) kDesignW, H = (float) kDesignH;
-    g.fillAll (juce::Colour (0xff050505));
-
-    // carry handle: chrome bar on gold-capped posts
+    g.fillAll (juce::Colour (0xff111721));
+    g.setColour (juce::Colour (0xfff1f6fc));
+    g.setFont (font (26));
+    g.drawText ("Stemidi", 18, 7, 145, 40, juce::Justification::centredLeft);
+    for (auto r : { detectArea, instArea, cassetteArea })
     {
-        const float hx0 = 300.0f, hx1 = 900.0f;
-        for (float x : { hx0, hx1 - 46.0f })
-        {
-            auto post = juce::Rectangle<float> (x, 14.0f, 46.0f, 46.0f);
-            dropShadow (g, post, 8.0f, 6, 0.8f, { 0, 3 });
-            fillGold (g, post, 8.0f);
-            drawScrew (g, post.getCentre().translated (0, 6), 4.0f, 0.6f);
-        }
-        auto bar = juce::Rectangle<float> (hx0 + 20.0f, 6.0f, hx1 - hx0 - 40.0f, 22.0f);
-        dropShadow (g, bar, 11.0f, 8, 0.8f, { 0, 4 });
-        juce::ColourGradient cg (juce::Colour (0xfff1f2f4), 0, bar.getY(), juce::Colour (0xff4a4d53), 0, bar.getBottom(), false);
-        cg.addColour (0.35, chrome);
-        cg.addColour (0.6, juce::Colour (0xff8a8e95));
-        g.setGradientFill (cg);
-        g.fillRoundedRectangle (bar, 11.0f);
-        // rubber grip
-        auto grip = bar.reduced (bar.getWidth() * 0.3f, 3.0f);
-        g.setGradientFill (juce::ColourGradient (juce::Colour (0xff2a2a2e), 0, grip.getY(), juce::Colour (0xff070708), 0, grip.getBottom(), false));
-        g.fillRoundedRectangle (grip, 8.0f);
-        g.setColour (juce::Colours::white.withAlpha (0.06f));
-        for (float x = grip.getX() + 6; x < grip.getRight() - 4; x += 6) g.drawVerticalLine ((int) x, grip.getY() + 3, grip.getBottom() - 3);
+        g.setColour (juce::Colour (0xff212b37));
+        g.fillRoundedRectangle (r.toFloat(), 9.0f);
     }
-
-    // the boombox body
-    auto bodyR = juce::Rectangle<float> (4.0f, 44.0f, W - 8.0f, H - 48.0f);
-    dropShadow (g, bodyR, 34.0f, 16, 0.9f, { 0, 6 });
-    fillLacquer (g, bodyR, 34.0f);
-    // gold pinstripe trim
-    g.setColour (gold.withAlpha (0.85f));
-    g.drawRoundedRectangle (bodyR.reduced (9.0f), 27.0f, 2.0f);
-    g.setColour (goldDeep);
-    g.drawRoundedRectangle (bodyR.reduced (12.0f), 24.0f, 1.0f);
-    for (auto c : { juce::Point<float> (30, 70), juce::Point<float> (W - 30, 70), juce::Point<float> (30, H - 30), juce::Point<float> (W - 30, H - 30) })
-        drawScrew (g, c, 5.0f, 0.7f);
-
-    // top deck: transport key bed
-    drawInset (g, deckArea.toFloat(), 8.0f);
-
-    // name plate
-    {
-        auto pr = plateArea.toFloat();
-        dropShadow (g, pr, 6.0f, 6, 0.8f, { 0, 3 });
-        fillGold (g, pr, 6.0f);
-        drawEngraved (g, "STEMIDI", plateArea.withTrimmedBottom (14), juce::Justification::centred, 26.0f, true);
-        drawEngraved (g, "STEREO STEM SEPARATOR  -  AUDIO TO MIDI  -  INSTRUMENT REPLACER", plateArea.withTrimmedTop (plateArea.getHeight() - 18),
-                      juce::Justification::centred, 9.5f, true);
-        drawScrew (g, { pr.getX() + 10, pr.getCentreY() }, 3.5f, 0.3f);
-        drawScrew (g, { pr.getRight() - 10, pr.getCentreY() }, 3.5f, 1.2f);
-    }
-
-    // panels
-    auto panel = [&] (juce::Rectangle<int> r, const juce::String& title)
-    {
-        drawInset (g, r.toFloat(), 10.0f);
-        if (title.isNotEmpty())
-            drawEngraved (g, title, r.reduced (14, 6).removeFromTop (16), juce::Justification::centredLeft, 12.0f, false);
-    };
-    panel (detectArea, "1  DETECT NOTES");
-    panel (instArea, "2  INSTRUMENT");
-    drawLcd (g, instrumentName.getBounds().toFloat().expanded (4.0f, 3.0f));
-
-    // cassette door: chrome frame and tinted glass
-    {
-        auto cr = cassetteArea.toFloat();
-        dropShadow (g, cr, 12.0f, 10, 0.9f, { 0, 4 });
-        juce::ColourGradient frame (juce::Colour (0xffe4e6ea), 0, cr.getY(), juce::Colour (0xff3e4146), 0, cr.getBottom(), false);
-        frame.addColour (0.5, chromeDark);
-        g.setGradientFill (frame);
-        g.fillRoundedRectangle (cr, 12.0f);
-        auto glass = cr.reduced (6.0f);
-        g.setColour (juce::Colour (0xff09090b));
-        g.fillRoundedRectangle (glass, 8.0f);
-        g.setColour (gold.withAlpha (0.55f));
-        g.drawRoundedRectangle (glass.reduced (1.0f), 8.0f, 1.2f);
-        for (auto c : { cr.getTopLeft().translated (14, 14), cr.getTopRight().translated (-14, 14), cr.getBottomLeft().translated (14, -14), cr.getBottomRight().translated (-14, -14) })
-            drawScrew (g, c, 3.0f, 0.4f);
-    }
-
-    // keyboard bed and status LCD
-    {
-        auto kb = keyboard.getBounds().toFloat().expanded (6.0f, 6.0f);
-        drawInset (g, kb, 6.0f);
-        drawLcd (g, status.getBounds().toFloat().expanded (6.0f, 3.0f));
-    }
-
+    g.setColour (juce::Colour (0xff69e6d2));
+    g.setFont (font (16));
+    g.drawText ("Note detection", 28, 67, 150, 30, juce::Justification::centredLeft);
+    g.drawText ("Live on this track", 847, 67, 240, 30, juce::Justification::centred);
+    g.drawVerticalLine (835, 77, 203);
+    g.setFont (font (15, false));
+    g.drawText ("Mode applies to Audio to MIDI. Stems use auto detection.", 457, 67, 367, 30, juce::Justification::centredRight);
 }
 
 void AudioToMidiEditor::paintOverlay (juce::Graphics& g)
 {
-    // reflection on the cassette glass (over the content, very subtle)
-    auto glass = cassetteArea.toFloat().reduced (6.0f);
-    juce::Path sheen;
-    sheen.startNewSubPath (glass.getX(), glass.getY());
-    sheen.lineTo (glass.getX() + glass.getWidth() * 0.35f, glass.getY());
-    sheen.lineTo (glass.getX() + glass.getWidth() * 0.20f, glass.getBottom());
-    sheen.lineTo (glass.getX(), glass.getBottom());
-    sheen.closeSubPath();
-    g.setGradientFill (juce::ColourGradient (juce::Colours::white.withAlpha (0.035f), glass.getX(), glass.getY(),
-                                             juce::Colours::transparentWhite, glass.getX() + glass.getWidth() * 0.3f, glass.getBottom(), false));
-    g.fillPath (sheen);
-
     if (fileHover)
     {
-        g.setColour (gold.withAlpha (0.14f));
-        g.fillRect (body.getLocalBounds());
-        g.setColour (gold);
-        g.drawRoundedRectangle (body.getLocalBounds().toFloat().reduced (6.0f), 30.0f, 3.0f);
+        g.setColour (juce::Colour (0xff69e6d2));
+        g.drawRoundedRectangle (cassetteArea.toFloat(), 9, 3);
     }
 }
 
 void AudioToMidiEditor::layoutBody()
 {
     const int W = kDesignW, H = kDesignH;
-    // top key bed
-    deckArea = { 300, 62, 600, 44 };
+    stemsTab.setBounds (158, 11, 164, 35);
+    captureTab.setBounds (328, 11, 158, 35);
+    samplerTab.setBounds (492, 11, 127, 35);
+    recKey.setBounds (722, 11, 103, 35);
+    playKey.setBounds (831, 11, 87, 35);
+    stopKey.setBounds (924, 11, 87, 35);
+    ejectKey.setBounds (1017, 11, 89, 35);
+    detectArea = { 14, 58, W - 28, 166 };
+    modeBox.setBounds (164, 67, 290, 30);
+    int x = 22;
+    for (auto* k : { &threshold, &sensitivity, &minLength, &velocity, &lowNote, &highNote, &polyphony, &transpose, &trackGain, &trackGate })
     {
-        auto r = deckArea.reduced (8, 6);
-        for (auto* k : { &recKey, &playKey, &stopKey, &ejectKey }) { k->setBounds (r.removeFromLeft (76)); r.removeFromLeft (4); }
-        r.removeFromLeft (14);
-        const int tw = (r.getWidth() - 8) / 3;
-        captureTab.setBounds (r.removeFromLeft (tw)); r.removeFromLeft (4);
-        stemsTab.setBounds (r.removeFromLeft (tw)); r.removeFromLeft (4);
-        samplerTab.setBounds (r);
+        const bool live = k == &trackGain || k == &trackGate;
+        if (k == &trackGain) x = 844;
+        const int w = live ? 126 : 101;
+        k->label.setBounds (x, 103, w, 22);
+        k->slider.setBounds (x, 125, w, 90);
+        x += w;
     }
-
-    // speakers and the centre section
-    const int upperY = 116, upperH = 330;
-    leftSpeaker.setBounds (28, upperY - 44, 262, upperH + 44);
-    rightSpeaker.setBounds (W - 28 - 262, upperY - 44, 262, upperH + 44);
-    const int cx = 302, cw = W - 2 * cx;
-    plateArea = { cx, upperY, cw, 50 };
-    auto dialRow = juce::Rectangle<int> (cx, upperY + 58, cw, 92);
-    vuOut.setBounds (dialRow.removeFromRight (116)); dialRow.removeFromRight (6);
-    vuIn.setBounds (dialRow.removeFromRight (116)); dialRow.removeFromRight (8);
-    dial.setBounds (dialRow);
-
-    detectArea = { cx, upperY + 158, cw, upperH - 158 + 12 };
+    instArea = { 14, 232, W - 28, 95 };
+    sourceBox.setBounds (26, 242, 187, 33);
+    chooseButton.setBounds (220, 242, 178, 33);
+    editorButton.setBounds (405, 242, 126, 33);
+    removeButton.setBounds (538, 242, 99, 33);
+    previewButton.setBounds (644, 242, 114, 33);
+    instrumentName.setBounds (24, 282, 362, 33);
+    playInstrument.setBounds (393, 282, 175, 33);
+    midiOut.setBounds (574, 282, 176, 33);
+    for (auto* k : { &mix, &midiChannel })
     {
-        auto a = detectArea.reduced (12, 8);
-        auto top = a.removeFromTop (22);
-        modeBox.setBounds (top.withTrimmedLeft (140).removeFromLeft (250));
-        a.removeFromTop (4);
-        auto place = [] (juce::Rectangle<int> rowArea, std::initializer_list<Knob*> knobs)
-        {
-            const int w = rowArea.getWidth() / (int) knobs.size();
-            for (auto* k : knobs)
-            {
-                auto cell = rowArea.removeFromLeft (w);
-                k->label.setBounds (cell.removeFromTop (14));
-                k->slider.setBounds (cell);
-            }
-        };
-        place (a, { &threshold, &sensitivity, &minLength, &velocity, &lowNote, &highNote, &polyphony, &transpose });
-    }
-
-    // instrument strip
-    instArea = { 28, upperY + upperH + 12, W - 56, 100 };
-    {
-        auto a = instArea.reduced (14, 8);
-        a.removeFromTop (18);
-        a.setTop (instArea.getY() + 8);
-        auto knobs = a.removeFromRight (170);
-        auto c1 = knobs.removeFromLeft (85), c2 = knobs;
-        mix.label.setBounds (c1.removeFromTop (13)); mix.slider.setBounds (c1);
-        midiChannel.label.setBounds (c2.removeFromTop (13)); midiChannel.slider.setBounds (c2);
-        a.removeFromTop (20);
-        auto row1 = a.removeFromTop (28);
-        instrumentName.setBounds (row1.removeFromLeft (330).reduced (4, 2));
-        row1.removeFromLeft (10);
-        sourceBox.setBounds (row1.removeFromLeft (170)); row1.removeFromLeft (8);
-        chooseButton.setBounds (row1.removeFromLeft (150)); row1.removeFromLeft (6);
-        editorButton.setBounds (row1.removeFromLeft (110)); row1.removeFromLeft (6);
-        removeButton.setBounds (row1.removeFromLeft (80)); row1.removeFromLeft (6);
-        previewButton.setBounds (row1.removeFromLeft (90));
-        a.removeFromTop (8);
-        auto row2 = a.removeFromTop (24);
-        row2.removeFromLeft (4);
-        playInstrument.setBounds (row2.removeFromLeft (160));
-        midiOut.setBounds (row2.removeFromLeft (160));
+        const int left = k == &mix ? 778 : 940;
+        k->label.setBounds (left, 235, 154, 21);
+        k->slider.setBounds (left, 256, 154, 66);
     }
 
     // cassette door (tab content)
-    cassetteArea = { 28, instArea.getBottom() + 12, W - 56, 0 };
+    cassetteArea = { 14, instArea.getBottom() + 8, W - 28, 0 };
     const int kbY = H - 96;
     cassetteArea.setBottom (kbY - 14);
-    auto content = cassetteArea.reduced (20, 18);
+    auto content = cassetteArea.reduced (12, 10);
     stemPanel.setBounds (content);
     samplerPanel.setBounds (content);
     {
@@ -499,7 +390,7 @@ void AudioToMidiEditor::layoutBody()
 
     keyboard.setBounds (40, kbY, W - 80, 56);
     keyboard.setKeyWidth ((float) keyboard.getWidth() / 52.0f);
-    status.setBounds (48, H - 32, W - 96, 18);
+    status.setBounds (14, H - 34, W - 28, 27);
 }
 
 void AudioToMidiEditor::timerCallback()
@@ -514,12 +405,7 @@ void AudioToMidiEditor::timerCallback()
     }
     editorButton.setButtonText (proc.host.isEditorOpen() ? "Close Editor" : "Open Editor");
     previewButton.setButtonText (proc.isPreviewing() ? "Stop" : "Preview");
-    const float out = proc.getOutputLevel(), in = proc.getInputLevel();
-    leftSpeaker.setLevel (out);
-    rightSpeaker.setLevel (out);
-    vuIn.setLevel (in);
-    vuOut.setLevel (out);
-    dial.update();
+
 }
 
 void AudioToMidiEditor::changeListenerCallback (juce::ChangeBroadcaster*)

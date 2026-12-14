@@ -55,7 +55,7 @@ public:
     explicit AudioToMidiEditor (AudioToMidiProcessor&);
     ~AudioToMidiEditor() override;
 
-    static constexpr int kDesignW = 1200, kDesignH = 1000;
+    static constexpr int kDesignW = 1120, kDesignH = 810;
 
     void paint (juce::Graphics&) override;
     void resized() override;
@@ -67,7 +67,7 @@ public:
     void showTab (int tab); // 0 capture, 1 stems, 2 sampler
 
 private:
-    // All controls live in a fixed-size "boombox" that is scaled to the window size.
+    // All controls live in a resizable workspace that is scaled to the window size.
     struct Body : public juce::Component
     {
         explicit Body (AudioToMidiEditor& e) : ed (e) {}
@@ -105,14 +105,14 @@ private:
     void setupKnob (Knob&, const juce::String& paramId, const juce::String& text);
 
     AudioToMidiProcessor& proc;
-    BoomboxLookAndFeel lnf;
+    juce::LookAndFeel_V4 lnf;
     Body body { *this };
     juce::TooltipWindow tooltips { &body, 600 };
 
     // transport keys on top of the boombox
-    juce::TextButton recKey { "REC" }, playKey { "PLAY" }, stopKey { "STOP" }, ejectKey { "EJECT" };
+    juce::TextButton recKey { "Capture" }, playKey { "Play" }, stopKey { "Stop" }, ejectKey { "Clear" };
     std::unique_ptr<ButtonAtt> recAtt;
-    juce::TextButton captureTab { "CAPTURE" }, stemsTab { "STEMS" }, samplerTab { "SAMPLER" };
+    juce::TextButton captureTab { "Audio to MIDI" }, stemsTab { "Separate stems" }, samplerTab { "Sampler" };
 
     SpeakerComponent leftSpeaker { true }, rightSpeaker { true };
     VuMeter vuIn { "INPUT" }, vuOut { "OUTPUT" };
@@ -131,7 +131,7 @@ private:
                      previewButton { "Preview" };
     juce::ToggleButton playInstrument { "Play instrument" }, midiOut { "Send MIDI out" };
     std::unique_ptr<ButtonAtt> playAtt, midiOutAtt;
-    Knob mix, midiChannel;
+    Knob mix, midiChannel, trackGain, trackGate;
 
     // capture
     juce::TextButton exportButton { "Export .mid" }, analyseButton { "Analyse Audio File" }, dropCapture { "Drop into project" };

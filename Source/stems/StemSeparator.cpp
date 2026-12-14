@@ -1,5 +1,5 @@
 #include "StemSeparator.h"
-#include "Demucs.h"
+#include "Fast.h"
 #include "StemDsp.h"
 #include "../ml/MlModels.h"
 
@@ -96,6 +96,7 @@ juce::File StemSeparator::getModelFolder()
 
 juce::String StemSeparator::getModelFileName (Model m)
 {
+    if (m == Model::Fast) return "spleeter-4-v1";
     if (m == Model::DrumPieces) return "ggml-model-drumsep-v3-f16.bin";
     return m == Model::SixStems ? "ggml-model-htdemucs-6s-f16.bin" : "ggml-model-htdemucs-4s-f16.bin";
 }
@@ -108,12 +109,19 @@ juce::URL StemSeparator::getModelUrl (Model m)
 
 juce::int64 StemSeparator::getModelBytes (Model m)
 {
+    if (m == Model::Fast) return 78856560;
     if (m == Model::DrumPieces) return 167294211;
     return m == Model::SixStems ? 54855129 : 83994361;
 }
 
 bool StemSeparator::isModelInstalled (Model m)
 {
+    if (m == Model::Fast)
+    {
+        for (auto& file : a2m::stems::fastFiles)
+            if (getModelFolder().getChildFile (juce::String (file.name) + ".fp16.onnx").getSize() != file.bytes) return false;
+        return true;
+    }
     const auto f = getModelFile (m);
     return f.existsAsFile() && f.getSize() == getModelBytes (m);
 }
@@ -279,6 +287,18 @@ void StemSeparator::run()
     for (auto m : { r.model, Model::DrumPieces })
     {
         if (m == Model::DrumPieces && ! r.splitDrums) continue;
+        if (m == Model::Fast)
+        {
+            if (! a2m::ml::Models::runtimeSupported()) { error = "Fast needs native Apple silicon or 64-bit Windows/Linux. Choose Detail."; finish(); return; }
+            for (auto& file : fastFiles)
+            {
+                auto dest = getModelFolder().getChildFile (juce::String (file.name) + ".fp16.onnx");
+                if (dest.getSize() == file.bytes) continue;
+                error = downloadFile (juce::URL ("https://huggingface.co/Best-Practice/spleeter-4stems-onnx/resolve/486643021f18a4d057d282fff1d11b89a30e9887/" + dest.getFileName()), file.bytes, dest, "Fast " + juce::String (file.name));
+                if (error.isNotEmpty()) { finish(); return; }
+            }
+            continue;
+        }
         if (! isModelInstalled (m))
         {
             error = downloadModel (m);
@@ -289,12 +309,12 @@ void StemSeparator::run()
     // 1b. vocal split + chord model (ONNX). Not fatal: without them Stemidi works as before.
     juce::String mlNote;
     bool mlReady = false;
-    if (r.chordModel)
+    if (r.chordModel || r.model == Model::Fast)
     {
         if (! a2m::ml::Models::runtimeSupported()) mlNote = a2m::ml::Models::unsupportedReason();
         else
         {
-            setStage ("Loading the vocal and chord models...");
+            setStage ("Loading the audio models...");
             const auto err = a2m::ml::Models::prepare (false, [this] (const a2m::ml::Download& d, const juce::File& dest)
                                                        { return downloadFile (d.url, d.bytes, dest, d.label); });
             if (err == "cancelled" || cancelFlag.load()) { error = "cancelled"; finish(); return; }
@@ -302,6 +322,7 @@ void StemSeparator::run()
             if (! mlReady) mlNote = err;
         }
     }
+    if (r.model == Model::Fast && ! mlReady) { error = mlNote + " Try Detail instead."; finish(); return; }
     const bool chordModel = mlReady && r.chordModel;
 
     // 2. read + resample to 44.1 kHz stereo
@@ -391,10 +412,12 @@ void StemSeparator::run()
         if (! loaded)
         {
             names.clear(); stemsAudio.clear();
-            setStage ("Separating stems (this can take a few minutes)...");
+            setStage (r.model == Model::Fast ? "Fast: separating four stems..." : "Detail: separating stems...");
             const int threads = threadsFor (r.cpuUse);
             SeparationOutput out;
-            const auto err = separate (getModelFile (r.model).getFullPathName().toStdString(), mixL.data(), mixR.data(), len,
+            const auto err = r.model == Model::Fast
+                ? fastSeparate (getModelFolder(), mixL.data(), mixR.data(), len, threads, cancelFlag, [this] (float p) { progress = p; }, out)
+                : separate (getModelFile (r.model).getFullPathName().toStdString(), mixL.data(), mixR.data(), len,
                                        threads, cancelFlag, [this] (float p) { progress = p; }, out);
             if (! err.empty()) { error = juce::String (err); finish(); return; }
             cache.deleteRecursively();

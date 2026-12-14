@@ -68,6 +68,7 @@ int main (int argc, char** argv)
     r.chordModel = juce::SystemStats::getEnvironmentVariable ("A2M_CHORDS", "1") != "0";
     r.rebuildInstruments = juce::SystemStats::getEnvironmentVariable ("A2M_REBUILD_INST", "0") != "0";
     r.model = (argc > 3 && juce::String (argv[3]) == "6") ? StemSeparator::Model::SixStems : StemSeparator::Model::FourStems;
+    if (argc > 3 && juce::String (argv[3]) == "fast") r.model = StemSeparator::Model::Fast;
     r.bpm = 120.0;
     std::printf ("model folder: %s (installed=%d)\n", StemSeparator::getModelFolder().getFullPathName().toRawUTF8(),
                  (int) StemSeparator::isModelInstalled (r.model));

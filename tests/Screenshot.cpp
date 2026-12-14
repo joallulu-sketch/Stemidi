@@ -24,7 +24,7 @@ int main (int argc, char** argv)
     {
         const juce::File dir { juce::String (argv[3]) };
         std::vector<StemInfo> list;
-        const char* names[] = { "vocals", "lead vocals", "harmonies", "ad-libs", "drums", "kick", "snare", "toms", "cymbals", "bass", "guitar", "piano", "other" };
+        const char* names[] = { "vocals", "drums", "bass", "other" };
         int k = 0;
         for (auto* n : names)
         {

@@ -16,6 +16,8 @@ AudioToMidiProcessor::AudioToMidiProcessor()
                           .withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
       apvts (*this, nullptr, "PARAMS", createLayout())
 {
+    trimDb = apvts.getRawParameterValue ("liveTrim");
+    gateDb = apvts.getRawParameterValue ("liveGate");
     pMode = apvts.getRawParameterValue (IDs::mode);
     pThreshold = apvts.getRawParameterValue (IDs::threshold);
     pSens = apvts.getRawParameterValue (IDs::sensitivity);
@@ -73,6 +75,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout AudioToMidiProcessor::create
     p.push_back (std::make_unique<AudioParameterInt> (ParameterID { IDs::midiChannel, 1 }, "MIDI Channel", 1, 16, 1));
     p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { IDs::quantize, 1 }, "Export Quantize", quantizeNames(), 0));
     p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { IDs::source, 1 }, "Instrument Source", StringArray { "VST3 instrument", "Stemidi Sampler" }, 0));
+    p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "liveTrim", 2 }, "Track gain dB", NormalisableRange<float> (-60, 12, 0.1f), 0));
+    p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "liveGate", 2 }, "Track gate dB (minimum off)", NormalisableRange<float> (-80, -10, 1), -80));
     return { p.begin(), p.end() };
 }
 
@@ -107,6 +111,10 @@ a2m::Settings AudioToMidiProcessor::readSettings() const
 void AudioToMidiProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
     currentSr = sampleRate;
+    liveTrim.reset (sampleRate, 0.015);
+    liveTrim.setCurrentAndTargetValue (juce::Decibels::decibelsToGain (trimDb->load()));
+    gateEnvelope = 0;
+    gateGain = 1;
     analyzer.prepare (sampleRate);
     latencySamples = analyzer.getLatency();
     setLatencySamples (latencySamples);
@@ -302,6 +310,29 @@ void AudioToMidiProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
 
     // --- mix with the instrument (VST3 or sampler) ---
     renderInstrument (buffer, playInst, pMix->load() * 0.01f);
+    // Stereo-linked downward expansion on this insert only. No file writes or locks.
+    liveTrim.setTargetValue (juce::Decibels::decibelsToGain (trimDb->load()));
+    const auto db = gateDb->load();
+    if (db > -80 || gateGain < 0.99999f || liveTrim.isSmoothing() || liveTrim.getTargetValue() != 1.0f)
+    {
+        const float threshold = juce::Decibels::decibelsToGain (db);
+        const float decay = (float) std::exp (-1.0 / (currentSr * 0.065));
+        const float attack = (float) (1 - std::exp (-1.0 / (currentSr * 0.001)));
+        auto data = buffer.getArrayOfWritePointers();
+        for (int i = 0; i < n; ++i)
+        {
+            float peak = 0;
+            for (int c = 0; c < numOut; ++c) peak = std::max (peak, std::abs (data[c][i]));
+            gateEnvelope = std::max (peak, gateEnvelope * decay);
+            const float ratio = db <= -80 ? 1.f : std::min (1.f, gateEnvelope / threshold);
+            const float target = ratio * ratio;
+            gateGain += (target - gateGain) * (target > gateGain ? attack : 1.f - decay);
+            if (gateGain > 0.99998f) gateGain = 1;
+            const float gain = liveTrim.getNextValue() * gateGain;
+            for (int c = 0; c < numOut; ++c) data[c][i] *= gain;
+        }
+    }
+    else gateEnvelope = 0;
     {
         float pk = 0.0f;
         for (int ch = 0; ch < numOut; ++ch) pk = juce::jmax (pk, buffer.getMagnitude (ch, 0, n));
@@ -527,7 +558,8 @@ juce::String AudioToMidiProcessor::separateFile (const juce::File& file, StemSep
     auto folder = file.getParentDirectory().getChildFile (file.getFileNameWithoutExtension() + " - stems");
     if (! folder.createDirectory() || ! folder.hasWriteAccess())
         folder = getStemsRootFolder().getChildFile (file.getFileNameWithoutExtension());
-    r.outputFolder = folder;
+    r.outputFolder = folder.getNumberOfChildFiles (juce::File::findFiles) > 0
+        ? folder.getParentDirectory().getNonexistentChildFile (folder.getFileName(), "", true) : folder;
     r.model = model;
     r.baseSettings = readSettings();
     r.transpose = getTranspose();
@@ -541,7 +573,6 @@ juce::String AudioToMidiProcessor::separateFile (const juce::File& file, StemSep
     r.rebuildDrums = stemOptions.rebuildDrums;
     r.cleanup = stemOptions.cleanup;
     r.cpuUse = stemOptions.cpuUse;
-    r.splitVocals = stemOptions.splitVocals;
     r.chordModel = stemOptions.chordModel;
     return stems.start (r);
 }
@@ -695,10 +726,12 @@ juce::String AudioToMidiProcessor::renderStemWithInstrument (int stemIndex)
     return {};
 }
 
-juce::String AudioToMidiProcessor::reprocessStems (double tempoOverrideBpm, double downbeatOverrideSec)
+juce::String AudioToMidiProcessor::reprocessStems (double tempoOverrideBpm, double downbeatOverrideSec, int modelIndex)
 {
     if (! stems.hasLastRequest()) return "Separate a song first.";
     auto r = stems.getLastRequest();
+    if (modelIndex >= 0) r.model = modelIndex == 2 ? StemSeparator::Model::Fast : modelIndex == 1 ? StemSeparator::Model::SixStems : StemSeparator::Model::FourStems;
+    r.outputFolder = r.outputFolder.getParentDirectory().getNonexistentChildFile ("Stemidi revision", "", true);
     if (! r.audioFile.existsAsFile()) return "The original audio is no longer available: " + r.audioFile.getFullPathName();
     r.baseSettings = readSettings();
     r.transpose = getTranspose();
@@ -710,7 +743,6 @@ juce::String AudioToMidiProcessor::reprocessStems (double tempoOverrideBpm, doub
     r.rebuildDrums = stemOptions.rebuildDrums;
     r.cleanup = stemOptions.cleanup;
     r.cpuUse = stemOptions.cpuUse;
-    r.splitVocals = stemOptions.splitVocals;
     r.chordModel = stemOptions.chordModel;
     r.tempoOverrideBpm = tempoOverrideBpm;
     r.downbeatOverrideSec = downbeatOverrideSec;
@@ -799,7 +831,6 @@ juce::String AudioToMidiProcessor::separateRecordedAudio (StemSeparator::Model m
     r.rebuildDrums = stemOptions.rebuildDrums;
     r.cleanup = stemOptions.cleanup;
     r.cpuUse = stemOptions.cpuUse;
-    r.splitVocals = stemOptions.splitVocals;
     r.chordModel = stemOptions.chordModel;
     return stems.start (r);
 }
@@ -874,7 +905,6 @@ void AudioToMidiProcessor::getStateInformation (juce::MemoryBlock& destData)
     so->setAttribute ("rebuild", stemOptions.rebuildDrums);
     so->setAttribute ("cleanup", (double) stemOptions.cleanup);
     so->setAttribute ("cpu", stemOptions.cpuUse);
-    so->setAttribute ("vocals", stemOptions.splitVocals);
     so->setAttribute ("chords", stemOptions.chordModel);
     root.addChildElement (sampler.saveState().release());
     copyXmlToBinary (root, destData);
@@ -905,7 +935,6 @@ void AudioToMidiProcessor::setStateInformation (const void* data, int sizeInByte
         o.rebuildDrums = so->getBoolAttribute ("rebuild", true);
         o.cleanup = (float) so->getDoubleAttribute ("cleanup", 0.6);
         o.cpuUse = juce::jlimit (0, 2, so->getIntAttribute ("cpu", 1));
-        o.splitVocals = so->getBoolAttribute ("vocals", true);
         o.chordModel = so->getBoolAttribute ("chords", true);
         auto apply = [this, o] { stemOptions = o; };
         if (juce::MessageManager::getInstance()->isThisTheMessageThread()) apply();

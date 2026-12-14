@@ -26,6 +26,31 @@ int main (int argc, char** argv)
     juce::ScopedJuceInitialiser_GUI init;
     AudioToMidiProcessor p;
     p.prepareToPlay (48000, 512);
+    auto level = [&] (float input)
+    {
+        juce::AudioBuffer<float> b (2, 512);
+        juce::MidiBuffer m;
+        for (int i = 0; i < 90; ++i)
+        {
+            for (int c = 0; c < 2; ++c) std::fill_n (b.getWritePointer (c), 512, input);
+            m.clear();
+            p.processBlock (b, m);
+        }
+        return b.getMagnitude (0, 512);
+    };
+    auto set = [&] (const char* id, float value)
+    {
+        auto* param = p.apvts.getParameter (id);
+        param->setValueNotifyingHost (param->convertTo0to1 (value));
+    };
+    check (std::abs (level (0.2f) - 0.2f) < 0.001f, "insert neutral at default");
+    set ("liveTrim", -6);
+    check (std::abs (level (0.2f) - 0.1f) < 0.002f, "track gain changes output");
+    set ("liveTrim", 0);
+    set ("liveGate", -30);
+    check (level (0.001f) < 0.00001f && level (0.2f) > 0.19f, "gate attenuates spill and opens for loud signals");
+    set ("liveGate", -80);
+    runFor (p, 0.5);
     const juce::String sample = argc > 1 ? argv[1] : "/tmp/v13/piano_C4.wav";
 
     check (p.sampler.load ({ sample }, false).isEmpty() && p.sampler.hasSample(), "sampler loads a sample");
