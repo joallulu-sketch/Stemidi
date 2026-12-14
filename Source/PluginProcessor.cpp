@@ -127,6 +127,7 @@ void AudioToMidiProcessor::prepareToPlay (double sampleRate, int samplesPerBlock
     pending.reserve (1024);
     scratchEvents.reserve (256);
     streamPos = 0;
+    for (auto& row : routedNotes) row.fill (-1);
     instrumentMidi.ensureSize (4096);
     keyboardMidi.ensureSize (1024);
     host.prepare (sampleRate, samplesPerBlock);
@@ -195,14 +196,45 @@ void AudioToMidiProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
         std::stable_sort (pending.begin(), pending.end(), [] (const a2m::NoteEvent& a, const a2m::NoteEvent& b) { return a.sample < b.sample; });
 
     // --- schedule note events (aligned with the delayed dry signal) ---
-    midiMessages.clear();
     instrumentMidi.clear();
-    const bool playInst = pPlayInst->load() > 0.5f;
+    const bool playInst = pPlayInst->load() > 0.5f && (useSampler() ? sampler.hasSample() : host.isLoadedFast());
     const bool midiOut = pMidiOut->load() > 0.5f;
     const bool record = pRecord->load() > 0.5f && playing;
     const int channel = juce::jlimit (1, 16, (int) pMidiChannel->load());
     const int transpose = (int) pTranspose->load();
     const double ppqPerSample = bpm / 60.0 / currentSr;
+
+    // The MIDI track owns the original events. Never echo them to the host
+    // (an output routed back to this input would feed back).
+    for (const auto meta : midiMessages)
+    {
+        auto m = meta.getMessage();
+        if (m.getChannel() < 1) continue;
+        auto& row = routedNotes[(size_t) m.getChannel() - 1];
+        if (m.isNoteOnOrOff())
+        {
+            auto& played = row[(size_t) m.getNoteNumber()];
+            if (m.isNoteOn())
+            {
+                if (! playInst) continue;
+                played = juce::jlimit (0, 127, m.getNoteNumber() + transpose);
+                m.setNoteNumber (played);
+                const float dynamics = pVel->load() * 0.01f;
+                m.setVelocity (juce::jlimit (1.f/127.f, 1.f, 100.f/127.f + (m.getFloatVelocity() - 100.f/127.f) * dynamics));
+            }
+            else
+            {
+                if (played < 0) continue;
+                m.setNoteNumber (played);
+                played = -1;
+            }
+        }
+        else if (m.isAllNotesOff() || m.isAllSoundOff()) row.fill (-1);
+        else if (! playInst) continue;
+        instrumentMidi.addEvent (m, meta.samplePosition);
+        instrumentHoldSamples = (int) (currentSr * 4.0);
+    }
+    midiMessages.clear();
 
     size_t consumed = 0;
     for (; consumed < pending.size(); ++consumed)

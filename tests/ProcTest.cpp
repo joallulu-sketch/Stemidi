@@ -59,6 +59,21 @@ int main (int argc, char** argv)
     p.apvts.getParameter ("instSource")->setValueNotifyingHost (1.0f);
     p.apvts.getParameter ("playInstrument")->setValueNotifyingHost (0.0f);
     check (p.useSampler(), "instrument source = sampler");
+    set ("playInstrument", 1);
+    set ("transpose", 12);
+    juce::AudioBuffer<float> routed (2, 512);
+    juce::MidiBuffer incoming;
+    incoming.addEvent (juce::MidiMessage::noteOn (1, 48, 0.9f), 0);
+    routed.clear();
+    p.processBlock (routed, incoming);
+    check (routed.getMagnitude (0, 512) > 0.001f && incoming.isEmpty(), "routed MIDI plays without echo");
+    set ("transpose", 0);
+    incoming.clear();
+    incoming.addEvent (juce::MidiMessage::noteOff (1, 48), 0);
+    routed.clear();
+    p.processBlock (routed, incoming);
+    runFor (p, 2);
+    set ("playInstrument", 0);
 
     check (runFor (p, 0.3) < 1.0e-6f, "silent when idle");
     p.keyboardState.noteOn (1, 64, 0.9f);

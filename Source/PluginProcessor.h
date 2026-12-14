@@ -23,7 +23,7 @@ public:
     bool hasEditor() const override { return true; }
 
     const juce::String getName() const override { return JucePlugin_Name; }
-    bool acceptsMidi() const override { return false; }
+    bool acceptsMidi() const override { return true; }
     bool producesMidi() const override { return true; }
     bool isMidiEffect() const override { return false; }
     double getTailLengthSeconds() const override { return 2.0; }
@@ -120,6 +120,7 @@ private:
     juce::AudioBuffer<float> dryDelay;
     int dryWrite = 0, latencySamples = 0;
 
+    std::array<std::array<int, 128>, 16> routedNotes {};
     juce::MidiBuffer instrumentMidi, keyboardMidi;
     std::atomic<float>* pSource = nullptr;
 

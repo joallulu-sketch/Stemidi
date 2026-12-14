@@ -8,7 +8,7 @@ New to Stemidi? Start with the step-by-step [Stemidi Tutorial](Stemidi%20Tutoria
 
 **Fast: 4 stems** uses [Spleeter](https://huggingface.co/Best-Practice/spleeter-4stems-onnx) for one vocal track, drums, bass and other instruments. The first run downloads about 79 MB of weights plus the runtime if missing. Choose Detail for Demucs, or Detail: 6 for separate guitar and piano. Split drums and drum rebuilding are optional. Speed depends on song length, computer and settings. For native Apple silicon, run Cubase outside Rosetta.
 
-**After dragging:** Insert Stemidi on a destination audio track to hear Gain and Gate live. Gate starts off at -80 dB. Raise it gently until quiet spill recedes. It cannot isolate simultaneous sounds. Adjust imported MIDI directly in Cubase. To revise the detection or cleanup, use Apply changes in the original instance and drag the revised parts back. Files already in Cubase are not linked to the plug-in.
+**After dragging:** Insert Stemidi on a destination audio track to hear Gain and Gate live. Gate starts off at -80 dB. Raise it gently until quiet spill recedes. It cannot isolate simultaneous sounds. Edit imported notes in Cubase. To audition live changes, load Stemidi on an empty audio track, choose an instrument or sampler, turn on Play instrument and route the imported MIDI track's output to that VST3 instance if Cubase lists it. Transpose and Dynamics affect subsequent notes, and Mix and Gain affect playback. Do not route the insert's MIDI output back into itself. To revise the detection or cleanup, use Apply changes in the original instance and drag the revised parts back. Files already in Cubase are not linked to the plug-in.
 
 ## What it does
 
@@ -63,8 +63,8 @@ Apache-2.0, built in). Note F1 on BabySlakh stems (onset within 50 ms): piano 0.
 detector, guitar 0.63 vs 0.42, brass 0.42 vs 0.22, reed 0.32 vs 0.14. Bass and lead lines keep the YIN detector
 (bass 0.67 vs 0.64). Sustained strings and pads remain hard for both (turn the option off to compare).
 
-Both features use ONNX Runtime 1.32 (MIT, Microsoft), downloaded once from Microsoft's GitHub release
-(39 MB on macOS, 97 MB on Windows) together with the 53 MB vocal model. They need an Apple silicon Mac or 64-bit
+Fast and Chord model use ONNX Runtime 1.32 (MIT, Microsoft), downloaded once from Microsoft's GitHub release
+(39 MB on macOS, 97 MB on Windows). They need an Apple silicon Mac or 64-bit
 Windows/Linux; on Intel Macs (or Cubase under Rosetta) Stemidi skips them and works as before.
 
 ### Into the project without dragging
@@ -124,8 +124,7 @@ once on first use from Hugging Face into
 Offline? Download `ggml-model-htdemucs-4s-f16.bin` or `ggml-model-htdemucs-6s-f16.bin` from
 https://huggingface.co/datasets/Retrobear/demucs.cpp and drop it onto the plug-in window.
 
-Separation runs on the CPU in the background (offline, not real time). Expect roughly 1-3x the song length on
-an Apple Silicon or modern 8-core PC with the drum split (less on CPU: Fastest), longer on older machines. Vocal and
+Separation runs on the CPU in the background (offline, not real time). The extra drum pass can take longer than the first separation. Vocal and
 drum MIDI from a separated stem is much cleaner than from the full mix; chords in "Other" remain the hardest.
 
 ![Stem separation tab](docs/screenshot-stems.png)

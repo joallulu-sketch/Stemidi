@@ -46,13 +46,13 @@ The first time you split a song, Stemidi downloads its separation models. After 
 
 | Model | Size | When |
 |---|---|---|
-| 4-stem model | 84 MB | First time you separate a song |
+| Fast / Detail 4 | 79 / 84 MB | First use of each model |
 | 6-stem model | 55 MB | Only if you pick the 6-stem option |
 | Drum-split model | 167 MB | First time you separate with **Split drums** on |
 
 The chord model (Spotify's Basic Pitch) is built into the plugin, so it needs no download of its own.
 
-> **Mac note:** lead/harmony/ad-lib vocals and the chord model need an Apple silicon Mac (your M1 is fine). If Cubase is set to "Open using Rosetta", turn that off in Finder (right-click Cubase > Get Info).
+> **Mac note:** Fast and the chord model need an Apple silicon Mac (your M1 is fine). If Cubase is set to "Open using Rosetta", turn that off in Finder (right-click Cubase > Get Info).
 
 They are saved in these folders:
 
@@ -65,7 +65,7 @@ They are saved in these folders:
 
 **Fast: 4 stems** uses [Spleeter](https://huggingface.co/Best-Practice/spleeter-4stems-onnx) for one vocal track, drums, bass and other instruments. The first run downloads about 79 MB of weights plus the runtime if missing. Choose Detail for Demucs, or Detail: 6 for separate guitar and piano. Split drums and drum rebuilding are optional. Speed depends on song length, computer and settings. For native Apple silicon, run Cubase outside Rosetta.
 
-**After dragging:** Insert Stemidi on a destination audio track to hear Gain and Gate live. Gate starts off at -80 dB. Raise it gently until quiet spill recedes. It cannot isolate simultaneous sounds. Adjust imported MIDI directly in Cubase. To revise the detection or cleanup, use Apply changes in the original instance and drag the revised parts back. Files already in Cubase are not linked to the plug-in.
+**After dragging:** Insert Stemidi on a destination audio track to hear Gain and Gate live. Gate starts off at -80 dB. Raise it gently until quiet spill recedes. It cannot isolate simultaneous sounds. Edit imported notes in Cubase. To audition live changes, load Stemidi on an empty audio track, choose an instrument or sampler, turn on Play instrument and route the imported MIDI track's output to that VST3 instance if Cubase lists it. Transpose and Dynamics affect subsequent notes, and Mix and Gain affect playback. Do not route the insert's MIDI output back into itself. To revise the detection or cleanup, use Apply changes in the original instance and drag the revised parts back. Files already in Cubase are not linked to the plug-in.
 
 Start on Separate stems. The top row switches to Audio to MIDI or Sampler. Drag a knob vertically, or double-click its value and type a number. Capture records detected notes, Play auditions them, Stop ends preview and Clear clears the notes.
 
@@ -87,7 +87,7 @@ Set the options on the second row:
 
 | Option | Recommended | What it does |
 |---|---|---|
-| Model menu | **4 stems** for best quality | Pick **6 stems** if you need guitar and piano separately. |
+| Model menu | **Fast: 4 stems** for speed | Pick **6 stems** if you need guitar and piano separately. |
 | CPU menu | **Fastest** | **Light** keeps Cubase fully responsive. **Fastest** finishes sooner. |
 | Chord model | On | Uses Spotify's Basic Pitch for piano, guitar, other: much more accurate chords (see Tutorial I). |
 | Split drums | Off | Also makes Kick, Snare, Toms and Cymbals stems. |
@@ -311,7 +311,7 @@ The stems and MIDI keep the exact project position where you started playing, so
 
 **Fast: 4 stems** uses [Spleeter](https://huggingface.co/Best-Practice/spleeter-4stems-onnx) for one vocal track, drums, bass and other instruments. The first run downloads about 79 MB of weights plus the runtime if missing. Choose Detail for Demucs, or Detail: 6 for separate guitar and piano. Split drums and drum rebuilding are optional. Speed depends on song length, computer and settings. For native Apple silicon, run Cubase outside Rosetta.
 
-**After dragging:** Insert Stemidi on a destination audio track to hear Gain and Gate live. Gate starts off at -80 dB. Raise it gently until quiet spill recedes. It cannot isolate simultaneous sounds. Adjust imported MIDI directly in Cubase. To revise the detection or cleanup, use Apply changes in the original instance and drag the revised parts back. Files already in Cubase are not linked to the plug-in.
+**After dragging:** Insert Stemidi on a destination audio track to hear Gain and Gate live. Gate starts off at -80 dB. Raise it gently until quiet spill recedes. It cannot isolate simultaneous sounds. Edit imported notes in Cubase. To audition live changes, load Stemidi on an empty audio track, choose an instrument or sampler, turn on Play instrument and route the imported MIDI track's output to that VST3 instance if Cubase lists it. Transpose and Dynamics affect subsequent notes, and Mix and Gain affect playback. Do not route the insert's MIDI output back into itself. To revise the detection or cleanup, use Apply changes in the original instance and drag the revised parts back. Files already in Cubase are not linked to the plug-in.
 
 ## 12. Tutorial I: Chords, cleaner instruments and rebuilding them
 
@@ -409,7 +409,6 @@ Stemidi is built to use as little processing power as possible, and you can help
 | Rebuilt with an instrument is silent | Load a kit or preset in the instrument and check the MIDI channel (10 for drums). |
 | Cubase stutters while separating | Set the CPU menu to **Light**. |
 | Chords in "Other" are inaccurate | Keep **Chord model** on. Try the 6-stem model so piano and guitar get their own stems. For slow pads and strings, compare with **Chord model** off. |
-| "Lead / harmony / ad-lib vocals ... need an Apple silicon Mac" | On a Mac, make sure Cubase isn't running under Rosetta. Intel Macs can't use this feature; everything else works. |
 | Pasting into Cubase does nothing | Click an empty spot in the Project window first (not the MixConsole), then press Cmd+V / Ctrl+V. If your Cubase version doesn't accept it, drag the chips instead. |
 | The Sampler plays the wrong pitch | Set the **Root note** knob to the note the sample was recorded at. |
 | No sound from Preview / Play | Load an instrument or a sample first, and make sure the track's monitoring is on so you hear Stemidi's output. |
