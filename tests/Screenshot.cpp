@@ -48,7 +48,7 @@ int main (int argc, char** argv)
             ++k;
         }
         TempoInfo t; t.detected = t.songTempoUsed = true; t.songBpm = t.usedBpm = 120.0; t.downbeatSec = 0.52; t.leadInSec = 1.48;
-        StemSeparator::Request last; last.audioFile = dir.getChildFile ("song.wav"); last.outputFolder = dir;
+        StemSeparator::Request last; last.model = StemSeparator::Model::Fast; last.audioFile = dir.getChildFile ("song.wav"); last.outputFolder = dir;
         proc.stems.setStems (std::move (list), dir, 120.0, 4, 4, t, last);
     }
     if (const auto s = juce::SystemStats::getEnvironmentVariable ("A2M_SAMPLE", {}); s.isNotEmpty())

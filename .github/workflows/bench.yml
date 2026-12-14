@@ -17,7 +17,7 @@ jobs:
         run: |
           mkdir -p models
           for name in bass other drums vocals; do
-            curl -fLsS -o models/$name.fp16.onnx "https://huggingface.co/Best-Practice/spleeter-4stems-onnx/resolve/486643021f18a4d057d282fff1d11b89a30e9887/$name.fp16.onnx"
+            curl -fLsS -o models/$name.onnx "https://huggingface.co/Best-Practice/spleeter-4stems-onnx/resolve/486643021f18a4d057d282fff1d11b89a30e9887/$name.onnx"
           done
           curl -fLsS https://github.com/microsoft/onnxruntime/releases/download/v1.32.0/onnxruntime-osx-arm64-1.32.0.tgz | tar xz
           cp onnxruntime-osx-arm64-1.32.0/lib/libonnxruntime.1.32.0.dylib models/

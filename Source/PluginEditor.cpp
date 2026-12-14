@@ -159,7 +159,7 @@ AudioToMidiEditor::AudioToMidiEditor (AudioToMidiProcessor& p)
     setupKnob (trackGain, "liveTrim", "Gain (dB)");
     setupKnob (trackGate, "liveGate", "Gate (dB)");
     trackGate.slider.setTooltip ("Minimum = off. Raise to reduce low-level spill between phrases on this track.");
-    trackGain.slider.setTooltip ("Output gain on this Cubase track. Double-click to reset.");
+    trackGain.slider.setTooltip ("Output gain on this Cubase track. Set to 0 dB for unity.");
 
     modeBox.addItemList (AudioToMidiProcessor::modeNames(), 1);
     body.addAndMakeVisible (modeBox);
@@ -270,6 +270,8 @@ AudioToMidiEditor::~AudioToMidiEditor()
 
 void AudioToMidiEditor::setupKnob (Knob& k, const juce::String& paramId, const juce::String& text)
 {
+    k.slider.setComponentID (paramId);
+    k.slider.setName (text);
     k.slider.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 84, 23);
     body.addAndMakeVisible (k.slider);
     k.label.setText (text, juce::dontSendNotification);

@@ -9,7 +9,7 @@
 namespace a2m::stems
 {
 struct FastFile { const char* name; int bytes; };
-inline constexpr FastFile fastFiles[] { {"drums",19714140}, {"bass",19714139}, {"other",19714140}, {"vocals",19714141} };
+inline constexpr FastFile fastFiles[] { {"drums",39361003}, {"bass",39361002}, {"other",39361003}, {"vocals",39361004} };
 
 inline std::string fastSeparate (const juce::File& dir, const float* l, const float* r, int len,
                                  int threads, const std::atomic<bool>& cancel,
@@ -25,7 +25,7 @@ inline std::string fastSeparate (const juce::File& dir, const float* l, const fl
         {
             if (cancel) return "cancelled";
             out.names.emplace_back (fastFiles[s].name);
-            net[s] = std::make_unique<ml::Session> (dir.getChildFile (juce::String (fastFiles[s].name) + ".fp16.onnx"));
+            net[s] = std::make_unique<ml::Session> (dir.getChildFile (juce::String (fastFiles[s].name) + ".onnx"));
         }
         out.left.resize (4, Channel ((size_t) len));
         out.right.resize (4, Channel ((size_t) len));
@@ -58,6 +58,7 @@ inline std::string fastSeparate (const juce::File& dir, const float* l, const fl
             {
                 float sum = 0;
                 for (auto& m : masks) { m[i] = m[i]*m[i] + 2.5e-11f; sum += m[i]; }
+                if (! std::isfinite (sum) || sum <= 0) return "Non-finite Fast estimate. Choose Detail.";
                 for (auto& m : masks) m[i] /= sum;
             }
             ml::parallelFor (4, threads, [&] (int s)

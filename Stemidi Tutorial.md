@@ -46,7 +46,7 @@ The first time you split a song, Stemidi downloads its separation models. After 
 
 | Model | Size | When |
 |---|---|---|
-| Fast / Detail 4 | 79 / 84 MB | First use of each model |
+| Fast / Detail 4 | 157 / 84 MB | First use of each model |
 | 6-stem model | 55 MB | Only if you pick the 6-stem option |
 | Drum-split model | 167 MB | First time you separate with **Split drums** on |
 
@@ -63,7 +63,7 @@ They are saved in these folders:
 
 ## 3. A quick tour of the window
 
-**Fast: 4 stems** uses [Spleeter](https://huggingface.co/Best-Practice/spleeter-4stems-onnx) for one vocal track, drums, bass and other instruments. The first run downloads about 79 MB of weights plus the runtime if missing. Choose Detail for Demucs, or Detail: 6 for separate guitar and piano. Split drums and drum rebuilding are optional. Speed depends on song length, computer and settings. For native Apple silicon, run Cubase outside Rosetta.
+**Fast: 4 stems** uses [Spleeter](https://huggingface.co/Best-Practice/spleeter-4stems-onnx) for one vocal track, drums, bass and other instruments. The first run downloads about 157 MB of weights plus the runtime if missing. Choose Detail for Demucs, or Detail: 6 for separate guitar and piano. Split drums and drum rebuilding are optional. Speed depends on song length, computer and settings. For native Apple silicon, run Cubase outside Rosetta.
 
 **After dragging:** Insert Stemidi on a destination audio track to hear Gain and Gate live. Gate starts off at -80 dB. Raise it gently until quiet spill recedes. It cannot isolate simultaneous sounds. Edit imported notes in Cubase. To audition live changes, load Stemidi on an empty audio track, choose an instrument or sampler, turn on Play instrument and route the imported MIDI track's output to that VST3 instance if Cubase lists it. Transpose and Dynamics affect subsequent notes, and Mix and Gain affect playback. Do not route the insert's MIDI output back into itself. To revise the detection or cleanup, use Apply changes in the original instance and drag the revised parts back. Files already in Cubase are not linked to the plug-in.
 
@@ -309,7 +309,7 @@ The stems and MIDI keep the exact project position where you started playing, so
 
 ## 11. Tutorial H: Revise a track
 
-**Fast: 4 stems** uses [Spleeter](https://huggingface.co/Best-Practice/spleeter-4stems-onnx) for one vocal track, drums, bass and other instruments. The first run downloads about 79 MB of weights plus the runtime if missing. Choose Detail for Demucs, or Detail: 6 for separate guitar and piano. Split drums and drum rebuilding are optional. Speed depends on song length, computer and settings. For native Apple silicon, run Cubase outside Rosetta.
+**Fast: 4 stems** uses [Spleeter](https://huggingface.co/Best-Practice/spleeter-4stems-onnx) for one vocal track, drums, bass and other instruments. The first run downloads about 157 MB of weights plus the runtime if missing. Choose Detail for Demucs, or Detail: 6 for separate guitar and piano. Split drums and drum rebuilding are optional. Speed depends on song length, computer and settings. For native Apple silicon, run Cubase outside Rosetta.
 
 **After dragging:** Insert Stemidi on a destination audio track to hear Gain and Gate live. Gate starts off at -80 dB. Raise it gently until quiet spill recedes. It cannot isolate simultaneous sounds. Edit imported notes in Cubase. To audition live changes, load Stemidi on an empty audio track, choose an instrument or sampler, turn on Play instrument and route the imported MIDI track's output to that VST3 instance if Cubase lists it. Transpose and Dynamics affect subsequent notes, and Mix and Gain affect playback. Do not route the insert's MIDI output back into itself. To revise the detection or cleanup, use Apply changes in the original instance and drag the revised parts back. Files already in Cubase are not linked to the plug-in.
 

@@ -26,6 +26,21 @@ int main (int argc, char** argv)
     juce::ScopedJuceInitialiser_GUI init;
     AudioToMidiProcessor p;
     p.prepareToPlay (48000, 512);
+    {
+        std::unique_ptr<juce::AudioProcessorEditor> ui (p.createEditor());
+        auto* panel = ui->getChildComponent (0);
+        for (auto* c : ui->getChildren()) if (c->findChildWithID ("liveTrim")) panel = c;
+        for (auto id : { "liveTrim", "liveGate", "transpose", "sensitivity", "mix", "minLength", "velocity", "polyphony", "lowNote", "highNote", "threshold", "midiChannel" })
+        {
+            auto* slider = dynamic_cast<juce::Slider*> (panel->findChildWithID (id));
+            if (! slider) { check (false, id); continue; }
+            const auto before = slider->getValue();
+            const auto wanted = before == slider->getMaximum() ? slider->getMinimum() : slider->getMaximum();
+            slider->setValue (wanted, juce::sendNotificationSync);
+            check (slider->isVisible() && slider->getWidth() > 0 && std::abs (p.apvts.getRawParameterValue (id)->load() - wanted) < 0.01, id);
+            slider->setValue (before, juce::sendNotificationSync);
+        }
+    }
     auto level = [&] (float input)
     {
         juce::AudioBuffer<float> b (2, 512);

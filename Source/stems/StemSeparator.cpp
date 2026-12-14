@@ -96,7 +96,7 @@ juce::File StemSeparator::getModelFolder()
 
 juce::String StemSeparator::getModelFileName (Model m)
 {
-    if (m == Model::Fast) return "spleeter-4-v1";
+    if (m == Model::Fast) return "spleeter-4-f32-v2";
     if (m == Model::DrumPieces) return "ggml-model-drumsep-v3-f16.bin";
     return m == Model::SixStems ? "ggml-model-htdemucs-6s-f16.bin" : "ggml-model-htdemucs-4s-f16.bin";
 }
@@ -109,7 +109,7 @@ juce::URL StemSeparator::getModelUrl (Model m)
 
 juce::int64 StemSeparator::getModelBytes (Model m)
 {
-    if (m == Model::Fast) return 78856560;
+    if (m == Model::Fast) return 157444012;
     if (m == Model::DrumPieces) return 167294211;
     return m == Model::SixStems ? 54855129 : 83994361;
 }
@@ -119,7 +119,7 @@ bool StemSeparator::isModelInstalled (Model m)
     if (m == Model::Fast)
     {
         for (auto& file : a2m::stems::fastFiles)
-            if (getModelFolder().getChildFile (juce::String (file.name) + ".fp16.onnx").getSize() != file.bytes) return false;
+            if (getModelFolder().getChildFile (juce::String (file.name) + ".onnx").getSize() != file.bytes) return false;
         return true;
     }
     const auto f = getModelFile (m);
@@ -292,7 +292,7 @@ void StemSeparator::run()
             if (! a2m::ml::Models::runtimeSupported()) { error = "Fast needs native Apple silicon or 64-bit Windows/Linux. Choose Detail."; finish(); return; }
             for (auto& file : fastFiles)
             {
-                auto dest = getModelFolder().getChildFile (juce::String (file.name) + ".fp16.onnx");
+                auto dest = getModelFolder().getChildFile (juce::String (file.name) + ".onnx");
                 if (dest.getSize() == file.bytes) continue;
                 error = downloadFile (juce::URL ("https://huggingface.co/Best-Practice/spleeter-4stems-onnx/resolve/486643021f18a4d057d282fff1d11b89a30e9887/" + dest.getFileName()), file.bytes, dest, "Fast " + juce::String (file.name));
                 if (error.isNotEmpty()) { finish(); return; }
