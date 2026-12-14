@@ -66,6 +66,7 @@ if(APPLE)
   list(APPEND A2M_FORMATS AU)
 endif()
 
+set(A2M_ARA_TEST_DEFS JucePlugin_Enable_ARA=1 JucePlugin_ARAFactoryID="com.lusimmo.stemidi.factory" JucePlugin_ARADocumentArchiveID="com.lusimmo.stemidi.aradocumentarchive.1" JucePlugin_ARACompatibleArchiveIDs="" JucePlugin_ARAContentTypes=0 JucePlugin_ARATransformationFlags=0 JucePlugin_Manufacturer="LU SIMMO LLC" JucePlugin_ManufacturerWebsite="" JucePlugin_VersionString="1.5.0")
 juce_set_ara_sdk_path("${CMAKE_CURRENT_SOURCE_DIR}/ThirdParty/ARA_SDK")
 
 juce_add_plugin(Stemidi
@@ -143,10 +144,10 @@ option(A2M_BUILD_SCREENSHOT "Build the editor screenshot tool" OFF)
 if(A2M_BUILD_SCREENSHOT)
   juce_add_console_app(A2MScreenshot PRODUCT_NAME "A2MScreenshot")
   juce_generate_juce_header(A2MScreenshot)
-  target_sources(A2MScreenshot PRIVATE tests/Screenshot.cpp Source/PluginProcessor.cpp Source/PluginEditor.cpp Source/StemPanel.cpp
+  target_sources(A2MScreenshot PRIVATE tests/Screenshot.cpp tests/AraLibrary.cpp Source/PluginProcessor.cpp Source/PluginEditor.cpp Source/StemPanel.cpp
     Source/SamplerPanel.cpp Source/Theme.cpp Source/ProjectDrop.cpp
     Source/ara/StemidiARA.cpp Source/stems/StemSeparator.cpp Source/InstrumentHost.cpp ${A2M_ML_SOURCES})
-  target_compile_definitions(A2MScreenshot PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_PLUGINHOST_VST3=1 JUCE_MODAL_LOOPS_PERMITTED=1 JucePlugin_Enable_ARA=1
+  target_compile_definitions(A2MScreenshot PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_PLUGINHOST_VST3=1 JUCE_MODAL_LOOPS_PERMITTED=1 ${A2M_ARA_TEST_DEFS}
     JucePlugin_Name="Stemidi" JUCE_USE_MP3AUDIOFORMAT=1 JUCE_USE_FLAC=1 JUCE_USE_OGGVORBIS=1)
   target_link_libraries(A2MScreenshot PRIVATE juce::juce_audio_utils juce::juce_audio_processors a2m_demucs a2m_ml a2m_binary PUBLIC juce::juce_recommended_config_flags)
 endif()
@@ -155,9 +156,9 @@ option(A2M_BUILD_PROC_TEST "Build the engine test (sampler, preview, chords, VST
 if(A2M_BUILD_PROC_TEST)
   juce_add_console_app(A2MProcTest PRODUCT_NAME "A2MProcTest")
   juce_generate_juce_header(A2MProcTest)
-  target_sources(A2MProcTest PRIVATE tests/ProcTest.cpp Source/PluginProcessor.cpp Source/PluginEditor.cpp Source/StemPanel.cpp
+  target_sources(A2MProcTest PRIVATE tests/ProcTest.cpp tests/AraLibrary.cpp Source/PluginProcessor.cpp Source/PluginEditor.cpp Source/StemPanel.cpp
     Source/SamplerPanel.cpp Source/Theme.cpp Source/ProjectDrop.cpp Source/ara/StemidiARA.cpp Source/stems/StemSeparator.cpp Source/InstrumentHost.cpp ${A2M_ML_SOURCES})
-  target_compile_definitions(A2MProcTest PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_PLUGINHOST_VST3=1 JUCE_MODAL_LOOPS_PERMITTED=1 JucePlugin_Enable_ARA=1
+  target_compile_definitions(A2MProcTest PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_PLUGINHOST_VST3=1 JUCE_MODAL_LOOPS_PERMITTED=1 ${A2M_ARA_TEST_DEFS}
     JucePlugin_Name="Stemidi" JUCE_USE_MP3AUDIOFORMAT=1 JUCE_USE_FLAC=1 JUCE_USE_OGGVORBIS=1)
   target_link_libraries(A2MProcTest PRIVATE juce::juce_audio_utils juce::juce_audio_processors a2m_demucs a2m_ml a2m_binary PUBLIC juce::juce_recommended_config_flags)
 endif()
