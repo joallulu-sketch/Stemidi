@@ -26,6 +26,46 @@ int main (int argc, char** argv)
     juce::ScopedJuceInitialiser_GUI init;
     AudioToMidiProcessor p;
     p.prepareToPlay (48000, 512);
+    {
+        std::unique_ptr<juce::AudioProcessorEditor> ui (p.createEditor());
+        auto* panel = ui->getChildComponent (0);
+        for (auto* c : ui->getChildren()) if (c->findChildWithID ("liveTrim")) panel = c;
+        for (auto id : { "liveTrim", "liveGate", "transpose", "sensitivity", "mix", "minLength", "velocity", "polyphony", "lowNote", "highNote", "threshold", "midiChannel" })
+        {
+            auto* slider = dynamic_cast<juce::Slider*> (panel->findChildWithID (id));
+            if (! slider) { check (false, id); continue; }
+            const auto before = slider->getValue();
+            const auto wanted = before == slider->getMaximum() ? slider->getMinimum() : slider->getMaximum();
+            slider->setValue (wanted, juce::sendNotificationSync);
+            check (slider->isVisible() && slider->getWidth() > 0 && std::abs (p.apvts.getRawParameterValue (id)->load() - wanted) < 0.01, id);
+            slider->setValue (before, juce::sendNotificationSync);
+        }
+    }
+    auto level = [&] (float input)
+    {
+        juce::AudioBuffer<float> b (2, 512);
+        juce::MidiBuffer m;
+        for (int i = 0; i < 90; ++i)
+        {
+            for (int c = 0; c < 2; ++c) std::fill_n (b.getWritePointer (c), 512, input);
+            m.clear();
+            p.processBlock (b, m);
+        }
+        return b.getMagnitude (0, 512);
+    };
+    auto set = [&] (const char* id, float value)
+    {
+        auto* param = p.apvts.getParameter (id);
+        param->setValueNotifyingHost (param->convertTo0to1 (value));
+    };
+    check (std::abs (level (0.2f) - 0.2f) < 0.001f, "insert neutral at default");
+    set ("liveTrim", -6);
+    check (std::abs (level (0.2f) - 0.1f) < 0.002f, "track gain changes output");
+    set ("liveTrim", 0);
+    set ("liveGate", -30);
+    check (level (0.001f) < 0.00001f && level (0.2f) > 0.19f, "gate attenuates spill and opens for loud signals");
+    set ("liveGate", -80);
+    runFor (p, 0.5);
     const juce::String sample = argc > 1 ? argv[1] : "/tmp/v13/piano_C4.wav";
 
     check (p.sampler.load ({ sample }, false).isEmpty() && p.sampler.hasSample(), "sampler loads a sample");
@@ -34,6 +74,21 @@ int main (int argc, char** argv)
     p.apvts.getParameter ("instSource")->setValueNotifyingHost (1.0f);
     p.apvts.getParameter ("playInstrument")->setValueNotifyingHost (0.0f);
     check (p.useSampler(), "instrument source = sampler");
+    set ("playInstrument", 1);
+    set ("transpose", 12);
+    juce::AudioBuffer<float> routed (2, 512);
+    juce::MidiBuffer incoming;
+    incoming.addEvent (juce::MidiMessage::noteOn (1, 48, 0.9f), 0);
+    routed.clear();
+    p.processBlock (routed, incoming);
+    check (routed.getMagnitude (0, 512) > 0.001f && incoming.isEmpty(), "routed MIDI plays without echo");
+    set ("transpose", 0);
+    incoming.clear();
+    incoming.addEvent (juce::MidiMessage::noteOff (1, 48), 0);
+    routed.clear();
+    p.processBlock (routed, incoming);
+    runFor (p, 2);
+    set ("playInstrument", 0);
 
     check (runFor (p, 0.3) < 1.0e-6f, "silent when idle");
     p.keyboardState.noteOn (1, 64, 0.9f);

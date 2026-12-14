@@ -23,7 +23,7 @@ public:
     bool hasEditor() const override { return true; }
 
     const juce::String getName() const override { return JucePlugin_Name; }
-    bool acceptsMidi() const override { return false; }
+    bool acceptsMidi() const override { return true; }
     bool producesMidi() const override { return true; }
     bool isMidiEffect() const override { return false; }
     double getTailLengthSeconds() const override { return 2.0; }
@@ -82,9 +82,9 @@ public:
     double getQuantizeGrid() const;
     struct StemOptions
     {
-        bool useSongTempo = true, alignToGrid = true, splitDrums = true, rebuildDrums = true, splitVocals = true, chordModel = true;
-        float cleanup = 0.6f;
-        int cpuUse = 1;
+        bool useSongTempo = true, alignToGrid = true, splitDrums = false, rebuildDrums = false, chordModel = true;
+        float cleanup = 0.8f;
+        int cpuUse = 2;
     };
     StemOptions stemOptions;                                                          // message thread
     juce::String separateFile (const juce::File& file, StemSeparator::Model model);   // message thread
@@ -94,7 +94,7 @@ public:
     juce::String renderStemWithInstrument (int stemIndex);
     bool isRendering() const noexcept { return rendering.load(); }
     juce::String getRenderStatus() const { const juce::ScopedLock sl (renderLock); return renderStatus; }
-    juce::String reprocessStems (double tempoOverrideBpm = 0.0, double downbeatOverrideSec = -1.0);
+    juce::String reprocessStems (double tempoOverrideBpm = 0.0, double downbeatOverrideSec = -1.0, int modelIndex = -1);
     juce::String separateRecordedAudio (StemSeparator::Model model);                  // message thread
 
     // Records the track's audio while "Capture" is on and Cubase plays, for stem separation.
@@ -120,6 +120,7 @@ private:
     juce::AudioBuffer<float> dryDelay;
     int dryWrite = 0, latencySamples = 0;
 
+    std::array<std::array<int, 128>, 16> routedNotes {};
     juce::MidiBuffer instrumentMidi, keyboardMidi;
     std::atomic<float>* pSource = nullptr;
 
@@ -137,6 +138,9 @@ private:
     std::atomic<float> outLevel { 0.0f }, inLevel { 0.0f };
     void renderInstrument (juce::AudioBuffer<float>& buffer, bool playInst, float mix);
     int64_t streamPos = 0;
+    std::atomic<float> *trimDb = nullptr, *gateDb = nullptr;
+    float gateEnvelope = 0.0f, gateGain = 1.0f;
+    juce::SmoothedValue<float> liveTrim;
     double currentSr = 44100.0;
 
     // audio -> message thread capture queue

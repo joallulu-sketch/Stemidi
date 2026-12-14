@@ -24,7 +24,7 @@ int main (int argc, char** argv)
     {
         const juce::File dir { juce::String (argv[3]) };
         std::vector<StemInfo> list;
-        const char* names[] = { "vocals", "lead vocals", "harmonies", "ad-libs", "drums", "kick", "snare", "toms", "cymbals", "bass", "guitar", "piano", "other" };
+        const char* names[] = { "vocals", "drums", "bass", "other" };
         int k = 0;
         for (auto* n : names)
         {
@@ -48,7 +48,7 @@ int main (int argc, char** argv)
             ++k;
         }
         TempoInfo t; t.detected = t.songTempoUsed = true; t.songBpm = t.usedBpm = 120.0; t.downbeatSec = 0.52; t.leadInSec = 1.48;
-        StemSeparator::Request last; last.audioFile = dir.getChildFile ("song.wav"); last.outputFolder = dir;
+        StemSeparator::Request last; last.model = StemSeparator::Model::Fast; last.audioFile = dir.getChildFile ("song.wav"); last.outputFolder = dir;
         proc.stems.setStems (std::move (list), dir, 120.0, 4, 4, t, last);
     }
     if (const auto s = juce::SystemStats::getEnvironmentVariable ("A2M_SAMPLE", {}); s.isNotEmpty())

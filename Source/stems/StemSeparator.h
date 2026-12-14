@@ -37,7 +37,7 @@ class StemSeparator : private juce::Thread,
                       public juce::ChangeBroadcaster
 {
 public:
-    enum class Model { FourStems = 0, SixStems = 1, DrumPieces = 2 };
+    enum class Model { FourStems = 0, SixStems = 1, DrumPieces = 2, Fast = 3 };
 
     struct Request
     {
@@ -55,11 +55,10 @@ public:
         bool alignToGrid = true;       // add a lead-in so the first downbeat lands on a bar line
         double tempoOverrideBpm = 0.0; // > 0: use this tempo instead of detecting
         double downbeatOverrideSec = -1.0;
-        bool splitDrums = true;        // kick / snare / toms / cymbals
-        float cleanup = 0.6f;          // 0 = off, 1 = strongest spill removal
-        int cpuUse = 1;                // 0 = light (2 cores), 1 = balanced (half the cores), 2 = fastest
-        bool rebuildDrums = true;      // re-trigger the cleanest real hits (spill-free drum pieces)
-        bool splitVocals = true;       // lead vocals / harmonies / ad-libs (UVR Karaoke 2 model)
+        bool splitDrums = false;        // kick / snare / toms / cymbals
+        float cleanup = 0.8f;          // 0 = off, 1 = strongest spill removal
+        int cpuUse = 2;                // 0 = light (2 cores), 1 = balanced (half the cores), 2 = fastest
+        bool rebuildDrums = false;      // re-trigger the cleanest real hits (spill-free drum pieces)
         bool chordModel = true;        // Basic Pitch for chords (piano, guitar, other, harmonies)
         bool rebuildInstruments = false; // extra "Rebuilt <stem>.wav" made only of its own notes' harmonics (small gain, costs time)
     };
@@ -94,8 +93,8 @@ public:
     static bool isModelInstalled (Model);
     static bool isModelFileName (const juce::File&);
     static juce::String installModelFile (const juce::File& source); // empty = ok
-    static juce::StringArray modelNames() { return { "4 stems: drums, bass, vocals, other (best quality)",
-                                                     "6 stems: + guitar, piano" }; }
+    static juce::StringArray modelNames() { return { "Detail: 4 stems",
+                                                     "Detail: 6 with guitar + piano", "Fast: 4 stems" }; }
 
     // Detection settings used for each stem
     static int threadsFor (int cpuUse)

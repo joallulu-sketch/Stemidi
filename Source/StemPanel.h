@@ -78,21 +78,21 @@ private:
     AudioToMidiProcessor& proc;
     juce::TextButton separateFileButton { "Separate Audio File..." }, separateRecButton { "Separate Recorded Audio" },
                      cancelButton { "Cancel" }, folderButton { "Show Folder" };
-    juce::ToggleButton recordAudio { "Record track audio during Capture" };
+    juce::ToggleButton recordAudio { "Capture track audio" };
     juce::ComboBox modelBox, cpuBox;
     double progressValue = 0.0;
     juce::ProgressBar progressBar { progressValue };
     juce::Label stageLabel, recLabel;
     FileDragChip allMidiChip { "Drag all MIDI", juce::Colour (0xffffb02e) }, allAudioChip { "Drag all audio", juce::Colour (0xfff2a33a) };
-    juce::TextButton dropAllMidi { "Drop all MIDI into project" }, dropAllAudio { "Drop all audio into project" },
+    juce::TextButton dropAllMidi { "Import MIDI" }, dropAllAudio { "Copy audio" },
                      chordsButton { "Chords to chord track" };
-    juce::ToggleButton splitVocals { "Split vocals (lead / harmonies / ad-libs)" }, chordModel { "Chord model" };
-    juce::ToggleButton splitDrums { "Split drums" }, rebuildDrums { "Rebuild drums from their own hits" },
+    juce::ToggleButton chordModel { "Chord model" };
+    juce::ToggleButton splitDrums { "Split drums" }, rebuildDrums { "Rebuild drum hits" },
                        songTempo { "Use song tempo" }, alignBars { "Line up bars with Cubase" };
     juce::Label cleanupLabel { {}, "Clean up spill" }, tempoLabel, renderLabel;
     juce::Slider cleanupSlider { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight };
     juce::TextButton halfButton { "/2" }, doubleButton { "x2" }, beatEarlier { "< Beat" }, beatLater { "Beat >" },
-                     reprocessButton { "Re-process" };
+                     reprocessButton { "Apply changes" };
     juce::Viewport viewport;
     juce::Component rowHolder;
     std::vector<std::unique_ptr<Row>> rows;

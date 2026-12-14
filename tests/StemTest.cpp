@@ -57,17 +57,18 @@ int main (int argc, char** argv)
         auto os = r.audioFile.createOutputStream();
         std::unique_ptr<juce::AudioFormatWriter> w (wav.createWriterFor (os.get(), sr, 2, 24, {}, 0));
         os.release();
-        w->writeFromAudioSampleBuffer (mix, 0, n);
+        const int reps = juce::jmax (1, juce::SystemStats::getEnvironmentVariable ("A2M_SYNTH_REPEAT", "1").getIntValue());
+        for (int k = 0; k < reps; ++k) w->writeFromAudioSampleBuffer (mix, 0, n);
         w.reset();
     }
     r.splitDrums = juce::SystemStats::getEnvironmentVariable ("A2M_SPLIT_DRUMS", "1") != "0";
     r.cpuUse = 2;
-    r.cleanup = (float) juce::SystemStats::getEnvironmentVariable ("A2M_CLEANUP", "0.6").getDoubleValue();
+    r.cleanup = (float) juce::SystemStats::getEnvironmentVariable ("A2M_CLEANUP", "0.8").getDoubleValue();
     r.rebuildDrums = juce::SystemStats::getEnvironmentVariable ("A2M_REBUILD", "1") != "0";
-    r.splitVocals = juce::SystemStats::getEnvironmentVariable ("A2M_SPLIT_VOCALS", "1") != "0";
     r.chordModel = juce::SystemStats::getEnvironmentVariable ("A2M_CHORDS", "1") != "0";
     r.rebuildInstruments = juce::SystemStats::getEnvironmentVariable ("A2M_REBUILD_INST", "0") != "0";
     r.model = (argc > 3 && juce::String (argv[3]) == "6") ? StemSeparator::Model::SixStems : StemSeparator::Model::FourStems;
+    if (argc > 3 && juce::String (argv[3]) == "fast") r.model = StemSeparator::Model::Fast;
     r.bpm = 120.0;
     std::printf ("model folder: %s (installed=%d)\n", StemSeparator::getModelFolder().getFullPathName().toRawUTF8(),
                  (int) StemSeparator::isModelInstalled (r.model));

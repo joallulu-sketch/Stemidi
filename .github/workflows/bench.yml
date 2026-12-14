@@ -1,0 +1,42 @@
+name: Speed benchmark (Apple silicon)
+on:
+  push:
+    branches: [ bench ]
+  workflow_dispatch:
+jobs:
+  bench:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - run: sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize
+      - name: Build current engine test (arm64)
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DA2M_BUILD_STEM_TEST=ON || (brew install ninja && cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DA2M_BUILD_STEM_TEST=ON)
+          cmake --build build --target A2MStemTest --parallel 3
+      - name: Three minute test, four stems with chord MIDI
+        run: |
+          mkdir -p models
+          for name in bass other drums vocals; do
+            curl -fLsS -o models/$name.onnx "https://huggingface.co/Best-Practice/spleeter-4stems-onnx/resolve/486643021f18a4d057d282fff1d11b89a30e9887/$name.onnx"
+          done
+          curl -fLsS https://github.com/microsoft/onnxruntime/releases/download/v1.32.0/onnxruntime-osx-arm64-1.32.0.tgz | tar xz
+          cp onnxruntime-osx-arm64-1.32.0/lib/libonnxruntime.1.32.0.dylib models/
+          exe=$(find build -type f -name A2MStemTest -not -path "*.dSYM*" | head -n 1)
+          export A2M_MODEL_DIR=$PWD/models A2M_SYNTH_REPEAT=15 A2M_SPLIT_DRUMS=0
+          "$exe" --synth "$PWD/stem-out" fast
+          "$exe" "$PWD/stem-out/synth-mix.wav" "$PWD/revision" fast
+      - name: Build native Mac plug-ins
+        if: always()
+        run: |
+          cmake --build build --target Stemidi_VST3 Stemidi_AU --parallel 3
+          mkdir -p package
+          cp -R build/Stemidi_artefacts/Release/{VST3/Stemidi.vst3,AU/Stemidi.component} package/
+          cp "Stemidi Tutorial.md" LICENSE THIRD_PARTY_NOTICES.md README.md package/
+          codesign --force -s - package/Stemidi.vst3
+          codesign --force -s - package/Stemidi.component
+          ditto -ck --keepParent package Stemidi_1.4_Mac_arm64.zip
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Stemidi-Apple-silicon
+          path: Stemidi_1.4_Mac_arm64.zip

@@ -73,7 +73,7 @@ inline void suppressBleed (std::vector<StereoStem>& stems, int len, float streng
     if (stems.size() < 2 || strength <= 0.0f) return;
     Stft st (4096);
     const int N = st.N, H = st.H, S = (int) stems.size(), B = N / 2 + 1;
-    const float lo = 0.01f + 0.04f * strength, hi = 0.08f + 0.22f * strength; // share where gain is 0 .. 1
+    const float lo = 0.01f + 0.12f * strength * strength, hi = 0.08f + 0.39f * strength; // share where gain is 0 .. 1
     const float floorGain = dbToGain (-12.0f - 24.0f * strength);
     std::vector<std::vector<float>> outL ((size_t) S, std::vector<float> ((size_t) len, 0.0f)), outR = outL;
     std::vector<std::vector<std::complex<float>>> sSpec ((size_t) S * 2, std::vector<std::complex<float>> ((size_t) N));
@@ -102,7 +102,7 @@ inline void suppressBleed (std::vector<StereoStem>& stems, int len, float streng
                 float g = std::clamp ((share - lo) / (hi - lo), 0.0f, 1.0f);
                 g = floorGain + (1.0f - floorGain) * g * g * (3.0f - 2.0f * g);
                 auto& pg = prevG[(size_t) s * (size_t) B + (size_t) b];
-                g = std::max (g, 0.6f * pg + 0.4f * g); // fast to open, slower to close
+                g = std::max (g, (0.65f - 0.35f * strength) * pg + (0.35f + 0.35f * strength) * g); // fast to open, slower to close
                 pg = g;
                 for (int c = 0; c < 2; ++c)
                 {

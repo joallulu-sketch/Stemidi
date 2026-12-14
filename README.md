@@ -6,10 +6,11 @@ and any other VST3 host.
 
 New to Stemidi? Start with the step-by-step [Stemidi Tutorial](Stemidi%20Tutorial.md).
 
-![Stemidi boombox editor](docs/screenshot-boombox.png)
+**Fast: 4 stems** uses [Spleeter](https://huggingface.co/Best-Practice/spleeter-4stems-onnx) for one vocal track, drums, bass and other instruments. The first run downloads about 157 MB of weights plus the runtime if missing. Choose Detail for Demucs, or Detail: 6 for separate guitar and piano. Split drums and drum rebuilding are optional. Speed depends on song length, computer and settings. For native Apple silicon, run Cubase outside Rosetta.
 
-The editor is styled as a black-and-gold 80s boombox: the gold knobs, piano-key transport (REC, PLAY, STOP,
-EJECT), switches, VU meters and tuning dial are all working controls. Drag the corner to resize; everything scales.
+**After dragging:** Insert Stemidi on a destination audio track to hear Gain and Gate live. Gate starts off at -80 dB. Raise it gently until quiet spill recedes. It cannot isolate simultaneous sounds. Edit imported notes in Cubase. To audition live changes, load Stemidi on an empty audio track, choose an instrument or sampler, turn on Play instrument and route the imported MIDI track's output to that VST3 instance if Cubase lists it. Transpose and Dynamics affect subsequent notes, and Mix and Gain affect playback. Do not route the insert's MIDI output back into itself. To revise the detection or cleanup, use Apply changes in the original instance and drag the revised parts back. Files already in Cubase are not linked to the plug-in.
+
+See [performance and isolation measurements](docs/validation-1.4.md) for test conditions and limits.
 
 ## What it does
 
@@ -34,7 +35,6 @@ converts every stem to its own MIDI track with a detection mode that suits it:
 | Stem | Detection | MIDI channel |
 |---|---|---|
 | Vocals | Mono, C2-G6 | 1 |
-| Vocals: Lead vocals / Harmonies / Ad-libs (Split vocals) | Mono / chord model / Mono | 1 / 2 / 3 |
 | Drums | all drum pieces combined | 10 |
 | Drums: Kick / Snare / Toms / Cymbals | own hit detector per piece; toms split into high 50 / mid 47 / floor 43, cymbals into closed hat 42 / open hat 46 / crash 49 / ride 51 | 10 |
 | Bass | Mono, B0-G4 | 1 |
@@ -58,30 +58,23 @@ re-process in seconds because the separation is cached. Turn the option off to k
 **Split drums** runs a second model (DrumSep, 167 MB, downloads once) on the drum stem and writes
 `Drums - Kick.wav`, `Drums - Snare.wav`, `Drums - Toms.wav`, `Drums - Cymbals.wav`, each with its own MIDI.
 
-### Lead vocals, harmonies and ad-libs
-
-**Split vocals** runs UVR-MDX-NET Karaoke 2 (Ultimate Vocal Remover, MIT) on the vocal stem to separate the lead
-vocal from the backing vocals. Each backing phrase is then classified by when it is sung: phrases that overlap
-the lead are **Harmonies**, phrases in the gaps are **Ad-libs**. On a MedleyDB test song (lead plus two backing
-singers) the lead stem reached 14.9 dB SDR and the backing 1.9 dB, against -13.6 dB for the plain vocal stem.
-
 ### Chord model
 
-**Chord model** transcribes piano, guitar, other and harmonies with Spotify's Basic Pitch (ICASSP 2022,
+**Chord model** transcribes piano, guitar, other with Spotify's Basic Pitch (ICASSP 2022,
 Apache-2.0, built in). Note F1 on BabySlakh stems (onset within 50 ms): piano 0.79 vs 0.52 for the live
 detector, guitar 0.63 vs 0.42, brass 0.42 vs 0.22, reed 0.32 vs 0.14. Bass and lead lines keep the YIN detector
 (bass 0.67 vs 0.64). Sustained strings and pads remain hard for both (turn the option off to compare).
 
-Both features use ONNX Runtime 1.32 (MIT, Microsoft), downloaded once from Microsoft's GitHub release
-(39 MB on macOS, 97 MB on Windows) together with the 53 MB vocal model. They need an Apple silicon Mac or 64-bit
+Fast and Chord model use ONNX Runtime 1.32 (MIT, Microsoft), downloaded once from Microsoft's GitHub release
+(39 MB on macOS, 97 MB on Windows). They need an Apple silicon Mac or 64-bit
 Windows/Linux; on Intel Macs (or Cubase under Rosetta) Stemidi skips them and works as before.
 
 ### Into the project without dragging
 
-- **Double-click an Audio or Rebuilt chip**, or press **Drop all audio into project**: Stemidi copies the stems
+- **Double-click an Audio or Rebuilt chip**, or press **Copy audio**: Stemidi copies the stems
   as Steinberg Clipboard VST-XML regions (one track each, with their project position and colour). Click the
   Cubase Project window and press Cmd+V / Ctrl+V.
-- **Double-click a MIDI chip**, or press **Drop all MIDI into project**: VST-XML has no MIDI parts, so Stemidi
+- **Double-click a MIDI chip**, or press **Import MIDI**: VST-XML has no MIDI parts, so Stemidi
   writes one multi-track MIDI file at absolute project positions, copies its path and explains the
   *File > Import > MIDI File* step (answer *No* to "new project").
 - **Chords to chord track** recognises the chords the instruments play (major, minor, 7, maj7, m7, sus2, sus4,
@@ -133,8 +126,7 @@ once on first use from Hugging Face into
 Offline? Download `ggml-model-htdemucs-4s-f16.bin` or `ggml-model-htdemucs-6s-f16.bin` from
 https://huggingface.co/datasets/Retrobear/demucs.cpp and drop it onto the plug-in window.
 
-Separation runs on the CPU in the background (offline, not real time). Expect roughly 1-3x the song length on
-an Apple Silicon or modern 8-core PC with the drum split (less on CPU: Fastest), longer on older machines. Vocal and
+Separation runs on the CPU in the background (offline, not real time). The extra drum pass can take longer than the first separation. Vocal and
 drum MIDI from a separated stem is much cleaner than from the full mix; chords in "Other" remain the hardest.
 
 ![Stem separation tab](docs/screenshot-stems.png)

@@ -26,3 +26,8 @@ JUCE 8.0.4 under GPLv3 or Steinberg's proprietary licence. Distributing Stemidi 
 therefore requires an AGPLv3-compatible license for the whole plug-in. If LU SIMMO LLC obtains a commercial
 JUCE licence (and uses the VST3 SDK under Steinberg's licence), Stemidi can be re-licensed, including as
 closed-source.
+
+## Spleeter (Fast, optional download)
+Deezer, MIT: https://github.com/deezer/spleeter
+ONNX conversion and inference contract: https://huggingface.co/Best-Practice/spleeter-4stems-onnx
+The four networks are fetched separately, not embedded in the plug-in.
