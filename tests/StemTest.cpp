@@ -57,7 +57,8 @@ int main (int argc, char** argv)
         auto os = r.audioFile.createOutputStream();
         std::unique_ptr<juce::AudioFormatWriter> w (wav.createWriterFor (os.get(), sr, 2, 24, {}, 0));
         os.release();
-        w->writeFromAudioSampleBuffer (mix, 0, n);
+        const int reps = juce::jmax (1, juce::SystemStats::getEnvironmentVariable ("A2M_SYNTH_REPEAT", "1").getIntValue());
+        for (int k = 0; k < reps; ++k) w->writeFromAudioSampleBuffer (mix, 0, n);
         w.reset();
     }
     r.splitDrums = juce::SystemStats::getEnvironmentVariable ("A2M_SPLIT_DRUMS", "1") != "0";
