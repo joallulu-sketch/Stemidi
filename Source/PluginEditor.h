@@ -1,6 +1,7 @@
 #pragma once
 #include <JuceHeader.h>
 #include "PluginProcessor.h"
+#include "AraPanel.h"
 #include "StemPanel.h"
 #include "SamplerPanel.h"
 #include "Theme.h"
@@ -64,7 +65,7 @@ public:
     void filesDropped (const juce::StringArray& files, int x, int y) override;
     void fileDragEnter (const juce::StringArray&, int, int) override { fileHover = true; body.repaint(); }
     void fileDragExit (const juce::StringArray&) override { fileHover = false; body.repaint(); }
-    void showTab (int tab); // 0 capture, 1 stems, 2 sampler
+    void showTab (int tab); // 0 capture, 1 stems, 2 sampler, 3 in project (ARA)
 
 private:
     // All controls live in a resizable workspace that is scaled to the window size.
@@ -112,7 +113,8 @@ private:
     // transport keys on top of the boombox
     juce::TextButton recKey { "Capture" }, playKey { "Play" }, stopKey { "Stop" }, ejectKey { "Clear" };
     std::unique_ptr<ButtonAtt> recAtt;
-    juce::TextButton captureTab { "Audio to MIDI" }, stemsTab { "Separate stems" }, samplerTab { "Sampler" };
+    juce::TextButton captureTab { "Audio to MIDI" }, stemsTab { "Separate stems" }, samplerTab { "Sampler" }, araTab { "In project" };
+    juce::Label tempoReadout;
 
     SpeakerComponent leftSpeaker { true }, rightSpeaker { true };
     VuMeter vuIn { "INPUT" }, vuOut { "OUTPUT" };
@@ -144,6 +146,7 @@ private:
 
     StemPanel stemPanel;
     SamplerPanel samplerPanel;
+    AraPanel araPanel;
     int currentTab = 0;
 
     juce::MidiKeyboardComponent keyboard;

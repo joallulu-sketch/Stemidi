@@ -120,7 +120,7 @@ void TunerDial::paint (juce::Graphics& g)
 
 //==============================================================================
 AudioToMidiEditor::AudioToMidiEditor (AudioToMidiProcessor& p)
-    : AudioProcessorEditor (&p), proc (p), dial (p), dragSource (p), noteView (p), stemPanel (p), samplerPanel (p),
+    : AudioProcessorEditor (&p), proc (p), dial (p), dragSource (p), noteView (p), stemPanel (p), samplerPanel (p), araPanel (p),
       keyboard (p.keyboardState, juce::MidiKeyboardComponent::horizontalKeyboard)
 {
     const juce::Colour teal (0xff55deca);
@@ -146,7 +146,7 @@ AudioToMidiEditor::AudioToMidiEditor (AudioToMidiProcessor& p)
     stopKey.onClick = [this] { proc.stopPreview(); keyboard.repaint(); };
     ejectKey.onClick = [this] { proc.clearCapture(); noteView.repaint(); dragSource.repaint(); setStatus ("Capture cleared."); };
 
-    for (auto* t : { &captureTab, &stemsTab, &samplerTab })
+    for (auto* t : { &captureTab, &stemsTab, &samplerTab, &araTab })
     {
         t->setClickingTogglesState (true);
         t->setRadioGroupId (4711);
@@ -155,6 +155,13 @@ AudioToMidiEditor::AudioToMidiEditor (AudioToMidiProcessor& p)
     captureTab.onClick = [this] { if (captureTab.getToggleState()) showTab (0); };
     stemsTab.onClick = [this] { if (stemsTab.getToggleState()) showTab (1); };
     samplerTab.onClick = [this] { if (samplerTab.getToggleState()) showTab (2); };
+    araTab.onClick = [this] { if (araTab.getToggleState()) showTab (3); };
+    araTab.setTooltip ("Control the audio event this Stemidi is attached to (Cubase ARA extension)");
+    tempoReadout.setJustificationType (juce::Justification::centred);
+    tempoReadout.setFont (font (14.0f));
+    tempoReadout.setColour (juce::Label::textColourId, juce::Colour (0xff69e6d2));
+    tempoReadout.setTooltip ("Cubase project tempo, time signature and transport. The song tempo detected during separation is shown after 'song'.");
+    body.addAndMakeVisible (tempoReadout);
 
     setupKnob (trackGain, "liveTrim", "Gain (dB)");
     setupKnob (trackGate, "liveGate", "Gate (dB)");
@@ -229,10 +236,11 @@ AudioToMidiEditor::AudioToMidiEditor (AudioToMidiProcessor& p)
     stemPanel.onStatus = [this] (const juce::String& m) { setStatus (m); };
     stemPanel.onViewNotes = [this] { showTab (0); noteView.repaint(); dragSource.repaint(); };
     stemPanel.keepProjectPosition = [this] { return keepPosition.getToggleState(); };
+    body.addChildComponent (araPanel);
     body.addChildComponent (samplerPanel);
     samplerPanel.onStatus = [this] (const juce::String& m) { setStatus (m); };
     samplerPanel.onSourceChanged = [this] { updateInstrumentLabel(); };
-    showTab (1);
+    showTab (p.isAraEvent() ? 3 : 1);
 
     keyboard.setAvailableRange (21, 108);
     keyboard.setMidiChannel (1);
@@ -306,7 +314,7 @@ void AudioToMidiEditor::paintBody (juce::Graphics& g)
     g.fillAll (juce::Colour (0xff111721));
     g.setColour (juce::Colour (0xfff1f6fc));
     g.setFont (font (26));
-    g.drawText ("Stemidi", 18, 7, 145, 40, juce::Justification::centredLeft);
+    g.drawText ("Stemidi", 16, 7, 112, 40, juce::Justification::centredLeft);
     for (auto r : { detectArea, instArea, cassetteArea })
     {
         g.setColour (juce::Colour (0xff212b37));
@@ -333,13 +341,15 @@ void AudioToMidiEditor::paintOverlay (juce::Graphics& g)
 void AudioToMidiEditor::layoutBody()
 {
     const int W = kDesignW, H = kDesignH;
-    stemsTab.setBounds (158, 11, 164, 35);
-    captureTab.setBounds (328, 11, 158, 35);
-    samplerTab.setBounds (492, 11, 127, 35);
-    recKey.setBounds (722, 11, 103, 35);
-    playKey.setBounds (831, 11, 87, 35);
-    stopKey.setBounds (924, 11, 87, 35);
-    ejectKey.setBounds (1017, 11, 89, 35);
+    stemsTab.setBounds (130, 11, 138, 35);
+    captureTab.setBounds (272, 11, 128, 35);
+    samplerTab.setBounds (404, 11, 92, 35);
+    araTab.setBounds (500, 11, 104, 35);
+    tempoReadout.setBounds (606, 7, 168, 43);
+    recKey.setBounds (778, 11, 86, 35);
+    playKey.setBounds (868, 11, 74, 35);
+    stopKey.setBounds (946, 11, 74, 35);
+    ejectKey.setBounds (1024, 11, 82, 35);
     detectArea = { 14, 58, W - 28, 166 };
     modeBox.setBounds (164, 67, 290, 30);
     int x = 22;
@@ -375,6 +385,7 @@ void AudioToMidiEditor::layoutBody()
     auto content = cassetteArea.reduced (12, 10);
     stemPanel.setBounds (content);
     samplerPanel.setBounds (content);
+    araPanel.setBounds (content);
     {
         auto a = content;
         auto row = a.removeFromTop (28);
@@ -407,6 +418,14 @@ void AudioToMidiEditor::timerCallback()
     }
     editorButton.setButtonText (proc.host.isEditorOpen() ? "Close Editor" : "Open Editor");
     previewButton.setButtonText (proc.isPreviewing() ? "Stop" : "Preview");
+    {
+        juce::String t;
+        t << juce::String (proc.getHostBpm(), 1) << " BPM  " << (int) proc.getHostTimeSigNum() << "/" << (int) proc.getHostTimeSigDen()
+          << "\n" << (proc.isHostPlaying() ? "Playing" : "Stopped");
+        const auto& tempo = proc.stems.getTempo();
+        if (tempo.detected) t << "  |  song " << juce::String (tempo.songBpm, 1);
+        if (t != tempoReadout.getText()) tempoReadout.setText (t, juce::dontSendNotification);
+    }
 
 }
 
@@ -432,7 +451,8 @@ void AudioToMidiEditor::setStatus (const juce::String& s) { status.setText (s, j
 void AudioToMidiEditor::showTab (int tab)
 {
     currentTab = tab;
-    (tab == 1 ? stemsTab : tab == 2 ? samplerTab : captureTab).setToggleState (true, juce::dontSendNotification);
+    (tab == 1 ? stemsTab : tab == 2 ? samplerTab : tab == 3 ? araTab : captureTab).setToggleState (true, juce::dontSendNotification);
+    araPanel.setVisible (tab == 3);
     for (juce::Component* c : std::initializer_list<juce::Component*> { &analyseButton, &quantizeLabel, &quantizeBox, &keepPosition, &exportButton,
                                                                         &dropCapture, &dragSource, &noteView })
         c->setVisible (tab == 0);

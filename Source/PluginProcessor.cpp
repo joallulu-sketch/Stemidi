@@ -33,6 +33,10 @@ AudioToMidiProcessor::AudioToMidiProcessor()
     pRecord = apvts.getRawParameterValue (IDs::record);
     pMidiChannel = apvts.getRawParameterValue (IDs::midiChannel);
     pSource = apvts.getRawParameterValue (IDs::source);
+    for (int i = 0; i < stemidi::ara::kNumStems; ++i)
+        pAraLevel[(size_t) i] = apvts.getRawParameterValue ("ara" + juce::String (stemidi::ara::kStemNames[i]));
+    pAraFocus = apvts.getRawParameterValue ("araFocus");
+    pAraOriginal = apvts.getRawParameterValue ("araOriginal");
     stems.addChangeListener (this);
 
     openCaptured.fill (-1);
@@ -76,6 +80,12 @@ juce::AudioProcessorValueTreeState::ParameterLayout AudioToMidiProcessor::create
     p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { IDs::quantize, 1 }, "Export Quantize", quantizeNames(), 0));
     p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { IDs::source, 1 }, "Instrument Source", StringArray { "VST3 instrument", "Stemidi Sampler" }, 0));
     p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "liveTrim", 2 }, "Track gain dB", NormalisableRange<float> (-60, 12, 0.1f), 0));
+    for (int i = 0; i < stemidi::ara::kNumStems; ++i)
+        p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "ara" + String (stemidi::ara::kStemNames[i]), 3 }, String (stemidi::ara::kStemNames[i]) + " level",
+                                                            NormalisableRange<float> (-60.0f, 12.0f, 0.1f, 2.5f), 0.0f,
+                                                            AudioParameterFloatAttributes().withLabel ("dB").withStringFromValueFunction ([] (float v, int) { return v <= -60.0f ? String ("Off") : String (v, 1) + " dB"; })));
+    p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "araFocus", 3 }, "Stem focus", araFocusNames(), 0));
+    p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "araOriginal", 3 }, "Original blend", NormalisableRange<float> (0.0f, 100.0f, 1.0f), 0.0f, pct));
     p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "liveGate", 2 }, "Track gate dB (minimum off)", NormalisableRange<float> (-80, -10, 1), -80));
     return { p.begin(), p.end() };
 }
@@ -108,8 +118,39 @@ a2m::Settings AudioToMidiProcessor::readSettings() const
     return s;
 }
 
+stemidi::ara::StemMix AudioToMidiProcessor::currentAraMix() const noexcept
+{
+    // order: Drums, Bass, Other, Vocals, Guitar, Piano
+    stemidi::ara::StemMix m;
+    for (size_t i = 0; i < m.gain.size(); ++i)
+    {
+        const float db = pAraLevel[i]->load();
+        m.gain[i] = db <= -60.0f ? 0.0f : juce::Decibels::decibelsToGain (db);
+    }
+    static constexpr std::array<std::array<bool, 6>, 9> keep {{ {1,1,1,1,1,1}, {0,0,0,1,0,0}, {1,0,0,0,0,0}, {0,1,0,0,0,0},
+                                                                {0,0,0,0,1,0}, {0,0,0,0,0,1}, {0,0,1,0,0,0}, {1,1,1,0,1,1}, {0,1,1,1,1,1} }};
+    const auto& k = keep[(size_t) juce::jlimit (0, 8, (int) pAraFocus->load())];
+    for (size_t i = 0; i < m.gain.size(); ++i)
+        if (! k[i]) m.gain[i] = 0.0f;
+    m.original = pAraOriginal->load() * 0.01f;
+    return m;
+}
+
+juce::String AudioToMidiProcessor::getAraStatus() const
+{
+    if (auto* r = getPlaybackRenderer<stemidi::ara::PlaybackRenderer>()) return r->describe();
+    return {};
+}
+
+float AudioToMidiProcessor::getAraProgress() const
+{
+    if (auto* r = getPlaybackRenderer<stemidi::ara::PlaybackRenderer>()) return r->getProgress();
+    return -1.0f;
+}
+
 void AudioToMidiProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
+    prepareToPlayForARA (sampleRate, samplesPerBlock, getMainBusNumOutputChannels(), getProcessingPrecision());
     currentSr = sampleRate;
     liveTrim.reset (sampleRate, 0.015);
     liveTrim.setCurrentAndTargetValue (juce::Decibels::decibelsToGain (trimDb->load()));
@@ -117,7 +158,7 @@ void AudioToMidiProcessor::prepareToPlay (double sampleRate, int samplesPerBlock
     gateGain = 1;
     analyzer.prepare (sampleRate);
     latencySamples = analyzer.getLatency();
-    setLatencySamples (latencySamples);
+    setLatencySamples (isPlaybackRenderer() ? 0 : latencySamples);
 
     dryDelay.setSize (juce::jmax (2, getTotalNumInputChannels()), latencySamples + samplesPerBlock + 1);
     dryDelay.clear();
@@ -141,6 +182,7 @@ void AudioToMidiProcessor::prepareToPlay (double sampleRate, int samplesPerBlock
 
 void AudioToMidiProcessor::releaseResources()
 {
+    releaseResourcesForARA();
     host.release();
 }
 
@@ -156,6 +198,15 @@ void AudioToMidiProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
     juce::ScopedNoDenormals noDenormals;
     const int n = buffer.getNumSamples();
     const int numIn = getTotalNumInputChannels(), numOut = getTotalNumOutputChannels();
+    if (auto* araRenderer = getPlaybackRenderer<stemidi::ara::PlaybackRenderer>())
+    {
+        // ARA event: the output is the selected event rebuilt from its stems with the current levels.
+        araRenderer->setMix (currentAraMix());
+        midiMessages.clear();
+        processBlockForARA (buffer, isRealtime(), getPlayHead());
+        outLevel = juce::jmax (buffer.getMagnitude (0, n), outLevel.load (std::memory_order_relaxed) * 0.9f);
+        return;
+    }
     for (int ch = numIn; ch < numOut; ++ch) buffer.clear (ch, 0, n);
 
     // --- host transport ---

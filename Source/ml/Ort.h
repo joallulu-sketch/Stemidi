@@ -12,6 +12,7 @@ struct OrtApi;
 struct OrtEnv;
 struct OrtSession;
 struct OrtMemoryInfo;
+struct OrtValue;
 
 namespace a2m::ml
 {
@@ -31,7 +32,8 @@ class Session
 {
 public:
     // Message-free, any thread. Throws std::runtime_error on failure.
-    explicit Session (const juce::File& model);
+    explicit Session (const juce::File& model, int intraOpThreads = 1, bool tryAccelerator = false, bool lowMemory = false);
+    bool usesAccelerator() const noexcept { return accelerated; }
     ~Session();
 
     struct Tensor
@@ -44,12 +46,18 @@ public:
     // concurrently from several threads on one session.
     std::vector<Tensor> run (const float* input, const std::vector<int64_t>& shape) const;
 
+    // Several float inputs of the same shape, fed by name in model order.
+    std::vector<Tensor> runMany (const std::vector<const float*>& inputs, const std::vector<int64_t>& shape) const;
+
     const std::string& inputName() const noexcept { return inName; }
     const std::vector<std::string>& outputNames() const noexcept { return outNames; }
 
 private:
     OrtSession* session = nullptr;
     std::string inName;
+    std::vector<std::string> inNames;
+    bool accelerated = false;
+    static std::vector<Tensor> collect (std::vector<OrtValue*>&);
     std::vector<std::string> outNames;
     JUCE_DECLARE_NON_COPYABLE (Session)
 };

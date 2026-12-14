@@ -5,8 +5,10 @@
 #include "InstrumentHost.h"
 #include "stems/StemSeparator.h"
 #include "Sampler.h"
+#include "ara/StemidiARA.h"
 
 class AudioToMidiProcessor : public juce::AudioProcessor,
+                             public juce::AudioProcessorARAExtension,
                              private juce::ChangeListener
 {
 public:
@@ -104,6 +106,12 @@ public:
     void clearRecordedAudio();
     static juce::File getStemsRootFolder();
 
+    // ARA (Cubase / Studio One / Logic event extension)
+    bool isAraEvent() const noexcept { return isPlaybackRenderer(); }
+    juce::String getAraStatus() const;   // message thread
+    float getAraProgress() const;        // -1 = no events
+    static juce::StringArray araFocusNames() { return { "Full mix (use the levels)", "Vocals only", "Drums only", "Bass only", "Guitar only", "Piano only", "Other only", "No vocals (karaoke)", "No drums" }; }
+
     static juce::StringArray modeNames() { return { "Mono (melody / bass / vocal)", "Poly (chords)", "Drums" }; }
     static juce::StringArray quantizeNames() { return { "Off", "1/4", "1/8", "1/16", "1/32", "1/8 T", "1/16 T" }; }
     static double quantizeGrid (int index); // in quarter notes, 0 = off
@@ -182,6 +190,9 @@ private:
     std::atomic<float>* pVel = nullptr; std::atomic<float>* pMinLen = nullptr; std::atomic<float>* pPoly = nullptr;
     std::atomic<float>* pMix = nullptr; std::atomic<float>* pPlayInst = nullptr; std::atomic<float>* pMidiOut = nullptr;
     std::atomic<float>* pRecord = nullptr; std::atomic<float>* pMidiChannel = nullptr;
+    std::array<std::atomic<float>*, stemidi::ara::kNumStems> pAraLevel {};
+    std::atomic<float>* pAraFocus = nullptr; std::atomic<float>* pAraOriginal = nullptr;
+    stemidi::ara::StemMix currentAraMix() const noexcept;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (AudioToMidiProcessor)
 };

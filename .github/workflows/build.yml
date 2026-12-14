@@ -38,7 +38,7 @@ jobs:
             libxinerama-dev libxcursor-dev libfreetype-dev libfontconfig1-dev libgl-dev xvfb
 
       - name: Configure
-        run: cmake -S . -B build ${{ matrix.cmake_args }} -DCMAKE_BUILD_TYPE=Release -DA2M_BUILD_HOST_TEST=ON -DA2M_BUILD_STEM_TEST=ON
+        run: cmake -S . -B build ${{ matrix.cmake_args }} -DCMAKE_BUILD_TYPE=Release -DA2M_BUILD_HOST_TEST=ON -DA2M_BUILD_STEM_TEST=ON -DA2M_BUILD_ROFORMER_TEST=ON -DA2M_BUILD_ARA_TEST=ON
 
       - name: Build
         run: cmake --build build --config Release --parallel 4
@@ -67,6 +67,27 @@ jobs:
           export A2M_MODEL_DIR="$PWD/models"
           if [ "$RUNNER_OS" = "Linux" ]; then xvfb-run -a "$exe" --synth stem-out 6; else "$exe" --synth stem-out 6; fi
 
+      - name: ARA2 test (audio event through Stemidi, knobs measured on the audio)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          python3 -m pip install --quiet musdb numpy scipy || python3 -m pip install --quiet --break-system-packages musdb numpy scipy
+          python3 - <<'PY'
+          import musdb, numpy as np, scipy.io.wavfile as wf
+          t = musdb.DB(root='musdb7', download=True, subsets='test').tracks[0]
+          wf.write('ara_mix.wav', 44100, t.audio.astype(np.float32))
+          wf.write('ara_vocals.wav', 44100, t.targets['vocals'].audio.astype(np.float32))
+          PY
+          mkdir -p models
+          curl -sL -o models/bs_roformer_sw_6stem_fp16.onnx https://huggingface.co/elicwhite/bs-roformer-sw-6stem-onnx/resolve/a744f80957374e1735ad70fa122670b7961da8cc/bs_roformer_sw_6stem_fp16.onnx
+          export A2M_MODEL_DIR="$PWD/models"
+          plug=$(find build -type d -name "Stemidi.vst3" | head -n 1)
+          exe=$(find build -type f -name A2MAraTest -not -path "*.dSYM*" | head -n 1)
+          if [ "$RUNNER_OS" = "Linux" ]; then xvfb-run -a "$exe" "$plug" ara_mix.wav ara_vocals.wav; else "$exe" "$plug" ara_mix.wav ara_vocals.wav; fi
+          rof=$(find build -type f -name A2MRoformerTest -not -path "*.dSYM*" | head -n 1)
+          lib=$(find models -name "libonnxruntime*" | head -n 1)
+          A2M_QUICK=1 "$rof" "$lib" models/bs_roformer_sw_6stem_fp16.onnx models ara_mix.wav 2 || true
+
       - name: pluginval (strictness 5)
         shell: bash
         run: |
@@ -86,6 +107,13 @@ jobs:
           au=$(find build -type d -name "Stemidi.component" | head -n 1 || true)
           if [ -n "$au" ]; then cp -R "$au" dist/; fi
           cp README.md "Stemidi Tutorial.md" LICENSE THIRD_PARTY_NOTICES.md dist/
+          mkdir -p tools
+          for t in A2MRoformerTest A2MAraTest; do f=$(find build -type f \( -name $t -o -name $t.exe \) -not -path "*.dSYM*" | head -n 1); [ -n "$f" ] && cp "$f" tools/; done
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}-tools
+          path: tools
 
       - uses: actions/upload-artifact@v4
         with:
