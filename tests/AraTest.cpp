@@ -180,6 +180,7 @@ void setParam (AudioPluginInstance& p, const String& name, float plainValue)
 int main (int argc, char** argv)
 {
     if (argc < 3) { std::puts ("usage: A2MAraTest <Stemidi.vst3> <mix.wav> [vocals.wav]"); return 2; }
+    std::setvbuf (stdout, nullptr, _IONBF, 0);
     ScopedJuceInitialiser_GUI gui;
     AudioPluginFormatManager fm;
     fm.addFormat (new VST3PluginFormat());

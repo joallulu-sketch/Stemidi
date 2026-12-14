@@ -116,7 +116,9 @@ bool extractFromZip (const juce::File& zip, const juce::String& member, const ju
     return os.getStatus().wasOk();
 }
 
-std::shared_ptr<Session> karaSession, bpSession;
+// Never destroyed: the runtime library may already be gone when static destructors run.
+std::shared_ptr<Session>& karaSession = *new std::shared_ptr<Session>();
+std::shared_ptr<Session>& bpSession = *new std::shared_ptr<Session>();
 std::mutex sessionLock;
 } // namespace
 
