@@ -85,6 +85,7 @@ inline std::string separate (const juce::File& modelFile, const float* left, con
     {
         // One chunk needs about 2.3 GB of working memory, so chunks run one after another and the
         // cores are used inside each model run instead.
+        if (juce::SystemStats::getEnvironmentVariable ("A2M_ACCEL", "1") == "0") tryAccelerator = false;
         ml::Session session (modelFile, juce::jmax (1, threads), tryAccelerator, true);
         const int parallel = 1;
         overlap = juce::jlimit (1, 8, overlap);

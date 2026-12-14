@@ -69,6 +69,7 @@ jobs:
 
       - name: ARA2 test (audio event through Stemidi, knobs measured on the audio)
         if: runner.os != 'Windows'
+        timeout-minutes: 40
         shell: bash
         run: |
           if [ "$RUNNER_OS" = "Linux" ]; then sudo apt-get install -y -qq ffmpeg; else brew install ffmpeg >/dev/null; fi
@@ -82,12 +83,20 @@ jobs:
           mkdir -p models
           curl -sL -o models/bs_roformer_sw_6stem_fp16.onnx https://huggingface.co/elicwhite/bs-roformer-sw-6stem-onnx/resolve/a744f80957374e1735ad70fa122670b7961da8cc/bs_roformer_sw_6stem_fp16.onnx
           export A2M_MODEL_DIR="$PWD/models"
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            # JUCE on Linux is built without curl (no HTTPS), so place the runtime the plug-in would download
+            curl -sL https://github.com/microsoft/onnxruntime/releases/download/v1.32.0/onnxruntime-linux-x64-1.32.0.tgz | tar xz
+            cp onnxruntime-linux-x64-1.32.0/lib/libonnxruntime.so.1.32.0 models/
+          fi
           plug=$(find build -type d -name "Stemidi.vst3" | head -n 1)
           exe=$(find build -type f -name A2MAraTest -not -path "*.dSYM*" | head -n 1)
+          export A2M_ACCEL=0
           if [ "$RUNNER_OS" = "Linux" ]; then xvfb-run -a "$exe" "$plug" ara_mix.wav ara_vocals.wav; else "$exe" "$plug" ara_mix.wav ara_vocals.wav; fi
+          unset A2M_ACCEL
           rof=$(find build -type f -name A2MRoformerTest -not -path "*.dSYM*" | head -n 1)
           lib=$(find models -name "libonnxruntime*" | head -n 1)
-          A2M_QUICK=1 "$rof" "$lib" models/bs_roformer_sw_6stem_fp16.onnx models ara_mix.wav 2 || true
+          echo "--- engine timing, CPU only"; A2M_ACCEL=0 A2M_QUICK=1 "$rof" "$lib" models/bs_roformer_sw_6stem_fp16.onnx models ara_mix.wav 2 || true
+          if [ "$RUNNER_OS" = "macOS" ]; then echo "--- engine timing, Core ML"; A2M_QUICK=1 timeout 900 "$rof" "$lib" models/bs_roformer_sw_6stem_fp16.onnx models ara_mix.wav 2 || true; fi
 
       - name: pluginval (strictness 5)
         shell: bash

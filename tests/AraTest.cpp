@@ -252,6 +252,12 @@ int main (int argc, char** argv)
     {
         dc.notifyModelUpdates();
         MessageManager::getInstance()->runDispatchLoopUntil (200);
+        static double lastPrint = 0;
+        if (Time::getMillisecondCounterHiRes() - lastPrint > 15000.0)
+        {
+            lastPrint = Time::getMillisecondCounterHiRes();
+            std::printf ("  %.0f s: analysis %.0f%%\n", (lastPrint - t0) / 1000.0, updates->progress.load() * 100.0);
+        }
         if (Time::getMillisecondCounterHiRes() - t0 > 3600.0 * 1000.0) { std::puts ("FAIL: analysis timed out"); return 1; }
     }
     const double analysis = (Time::getMillisecondCounterHiRes() - t0) / 1000.0;
