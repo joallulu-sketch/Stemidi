@@ -9,23 +9,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize
-      - uses: actions/setup-python@v5
-        with: { python-version: '3.12' }
-      - run: pip install onnxruntime numpy
-      - name: Download models
-        run: |
-          curl -sL -o 6s.onnx https://huggingface.co/StemSplitio/htdemucs-6s-onnx/resolve/main/htdemucs_6s_fp16weights.onnx
-          curl -sL -o 4s.onnx https://huggingface.co/StemSplitio/htdemucs-onnx/resolve/main/htdemucs_fp16weights.onnx
-          ls -la
-      - run: python tools/bench/ort_bench.py 4s.onnx 6s.onnx
       - name: Build current engine test (arm64)
         run: |
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DA2M_BUILD_STEM_TEST=ON || (brew install ninja && cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DA2M_BUILD_STEM_TEST=ON)
           cmake --build build --target A2MStemTest --parallel 3
-      - name: Time current engine (demucs.cpp 6-stem + drum split, 12 s synth mix)
+      - name: Three minute test, four stems with chord MIDI
         run: |
           mkdir -p models
-          curl -sL -o models/ggml-model-htdemucs-6s-f16.bin https://huggingface.co/datasets/Retrobear/demucs.cpp/resolve/main/ggml-model-htdemucs-6s-f16.bin
-          curl -sL -o models/ggml-model-drumsep-v3-f16.bin https://github.com/joallulu-sketch/Stemidi/releases/download/models-v1/ggml-model-drumsep-v3-f16.bin
+          curl -fsSL -o models/ggml-model-htdemucs-4s-f16.bin https://huggingface.co/datasets/Retrobear/demucs.cpp/resolve/main/ggml-model-htdemucs-4s-f16.bin
           exe=$(find build -type f -name A2MStemTest -not -path "*.dSYM*" | head -n 1)
-          A2M_MODEL_DIR=$PWD/models A2M_SYNTH_REPEAT=10 A2M_SPLIT_VOCALS=0 "$exe" --synth stem-out 6
+          export A2M_MODEL_DIR=$PWD/models A2M_SYNTH_REPEAT=15 A2M_SPLIT_DRUMS=0
+          "$exe" --synth "$PWD/stem-out" 4
+          "$exe" "$PWD/stem-out/synth-mix.wav" "$PWD/revision" 4

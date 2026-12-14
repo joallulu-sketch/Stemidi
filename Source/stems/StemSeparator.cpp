@@ -140,6 +140,7 @@ juce::String StemSeparator::installModelFile (const juce::File& source)
 
 a2m::Settings StemSeparator::settingsForStem (const juce::String& stem, a2m::Settings s, juce::String& modeLabel)
 {
+    const auto user = s;
     if (stem == "drums")       { s.mode = a2m::Mode::Drums; modeLabel = "Drums"; }
     else if (stem == "bass")   { s.mode = a2m::Mode::Mono; s.lowNote = 23; s.highNote = 67; modeLabel = "Mono"; }
     else if (stem == "vocals" || stem == "lead vocals" || stem == "ad-libs") { s.mode = a2m::Mode::Mono; s.lowNote = 36; s.highNote = 91; modeLabel = "Mono"; }
@@ -147,6 +148,10 @@ a2m::Settings StemSeparator::settingsForStem (const juce::String& stem, a2m::Set
     else if (stem == "guitar") { s.mode = a2m::Mode::Poly; s.lowNote = 40; s.highNote = 88; s.maxPolyphony = 6; modeLabel = "Poly"; }
     else if (stem == "piano")  { s.mode = a2m::Mode::Poly; s.lowNote = 21; s.highNote = 108; s.maxPolyphony = 8; modeLabel = "Poly"; }
     else                       { s.mode = a2m::Mode::Poly; s.maxPolyphony = juce::jmax (4, s.maxPolyphony); modeLabel = "Poly"; }
+    if (user.lowNote != 28) s.lowNote = user.lowNote;
+    if (user.highNote != 96) s.highNote = user.highNote;
+    s.highNote = std::max (s.lowNote, s.highNote);
+    if (user.maxPolyphony != 4) s.maxPolyphony = user.maxPolyphony;
     return s;
 }
 
@@ -240,14 +245,15 @@ void StemSeparator::run()
     std::vector<StemInfo> result;
     TempoInfo tempo;
     const auto r = req;
+    const auto started = juce::Time::getMillisecondCounterHiRes();
 
-    auto finish = [this, &error, &warning, &result, &r, &tempo]
+    auto finish = [this, started, &error, &warning, &result, &r, &tempo]
     {
         if (r.deleteInputWhenDone) r.audioFile.deleteFile();
         auto aliveFlag = alive;
         const auto msg = error, warn = warning;
         const auto t = tempo;
-        juce::MessageManager::callAsync ([this, aliveFlag, msg, warn, res = std::move (result), r, t]() mutable
+        juce::MessageManager::callAsync ([this, started, aliveFlag, msg, warn, res = std::move (result), r, t]() mutable
         {
             if (! *aliveFlag) return;
             if (msg.isEmpty())
@@ -255,7 +261,7 @@ void StemSeparator::run()
                 int notes = 0, used = 0;
                 for (auto& s : res) if (! s.silent && ! s.isPart()) { notes += (int) s.notes.size(); ++used; }
                 setStems (std::move (res), r.outputFolder, t.usedBpm, r.sigNum, r.sigDen, t, r);
-                lastMessage = juce::String (used) + " stems separated, " + juce::String (notes) + " MIDI notes";
+                lastMessage = juce::String ((juce::Time::getMillisecondCounterHiRes() - started) / 1000.0, 1) + " s | " + juce::String (used) + " stems separated, " + juce::String (notes) + " MIDI notes";
                 if (t.detected) lastMessage << ", song tempo " << juce::String (t.songBpm, 1) << " BPM";
                 lastMessage << ". Saved in " << r.outputFolder.getFullPathName();
                 if (warn.isNotEmpty()) lastMessage << ". Note: " << warn;
@@ -283,20 +289,20 @@ void StemSeparator::run()
     // 1b. vocal split + chord model (ONNX). Not fatal: without them Stemidi works as before.
     juce::String mlNote;
     bool mlReady = false;
-    if (r.splitVocals || r.chordModel)
+    if (r.chordModel)
     {
         if (! a2m::ml::Models::runtimeSupported()) mlNote = a2m::ml::Models::unsupportedReason();
         else
         {
             setStage ("Loading the vocal and chord models...");
-            const auto err = a2m::ml::Models::prepare (r.splitVocals, [this] (const a2m::ml::Download& d, const juce::File& dest)
+            const auto err = a2m::ml::Models::prepare (false, [this] (const a2m::ml::Download& d, const juce::File& dest)
                                                        { return downloadFile (d.url, d.bytes, dest, d.label); });
             if (err == "cancelled" || cancelFlag.load()) { error = "cancelled"; finish(); return; }
             mlReady = err.isEmpty();
             if (! mlReady) mlNote = err;
         }
     }
-    const bool splitVocals = mlReady && r.splitVocals, chordModel = mlReady && r.chordModel;
+    const bool chordModel = mlReady && r.chordModel;
 
     // 2. read + resample to 44.1 kHz stereo
     setStage ("Reading " + r.audioFile.getFileName() + "...");
@@ -407,10 +413,6 @@ void StemSeparator::run()
     const int drumsIndex = (int) (std::find (names.begin(), names.end(), std::string ("drums")) - names.begin());
     StereoStem rawDrums;
     if (drumsIndex < (int) names.size() && r.splitDrums) rawDrums = stemsAudio[(size_t) drumsIndex];
-    const int vocalsIndex = (int) (std::find (names.begin(), names.end(), std::string ("vocals")) - names.begin());
-    StereoStem rawVocals;
-    if (vocalsIndex < (int) names.size() && splitVocals) rawVocals = stemsAudio[(size_t) vocalsIndex];
-
     // 5. clean-up: sharpened re-masking against the mix, then an activity gate per stem
     if (r.cleanup > 0.0f)
     {
@@ -419,53 +421,6 @@ void StemSeparator::run()
         suppressBleed (stemsAudio, len, r.cleanup, cancelFlag, [this] (float p) { progress = p; });
         if (cancelled()) { finish(); return; }
         for (auto& st : stemsAudio) activityGate (st, mixL.data(), mixR.data(), sr, r.cleanup);
-    }
-
-    // 5b. lead vocals / harmonies / ad-libs
-    std::vector<std::string> vocalNames;
-    std::vector<StereoStem> vocalParts;
-    if (! rawVocals.l.empty())
-    {
-        const auto vcache = cache.getChildFile ("vocal-parts");
-        StereoStem lead, backing;
-        bool loaded = vcache.isDirectory() && readWav (formats, vcache.getChildFile ("lead.wav"), lead, len)
-                      && readWav (formats, vcache.getChildFile ("backing.wav"), backing, len);
-        if (! loaded)
-        {
-            setStage ("Separating the lead vocal from the backing vocals...");
-            progress = 0.0f;
-            a2m::ml::Stereo L, B;
-            std::string err;
-            try
-            {
-                err = a2m::ml::splitLeadBacking (a2m::ml::Models::karaokeRunner(), rawVocals.l.data(), rawVocals.r.data(), len,
-                                                 threadsFor (r.cpuUse), cancelFlag, [this] (float p) { progress = p; }, L, B);
-            }
-            catch (const std::exception& e) { err = e.what(); }
-            if (cancelled()) { finish(); return; }
-            if (err.empty())
-            {
-                lead = { std::move (L.l), std::move (L.r) };
-                backing = { std::move (B.l), std::move (B.r) };
-                vcache.createDirectory();
-                writeWav (vcache.getChildFile ("lead.wav"), lead.l, lead.r, len, 0, sr, 32);
-                writeWav (vcache.getChildFile ("backing.wav"), backing.l, backing.r, len, 0, sr, 32);
-                loaded = true;
-            }
-            else mlNote = "Vocal split failed (" + juce::String (err) + ")";
-        }
-        if (loaded)
-        {
-            a2m::ml::Stereo l { lead.l, lead.r }, b { backing.l, backing.r }, harm, adl;
-            a2m::ml::splitBackingByRole (l, b, sr, harm, adl);
-            vocalNames = { "lead vocals", "harmonies", "ad-libs" };
-            vocalParts.push_back (std::move (lead));
-            vocalParts.push_back ({ std::move (harm.l), std::move (harm.r) });
-            vocalParts.push_back ({ std::move (adl.l), std::move (adl.r) });
-            if (r.cleanup > 0.0f)
-                for (auto& vp : vocalParts) activityGate (vp, mixL.data(), mixR.data(), sr, r.cleanup * 0.7f);
-        }
-        rawVocals = {};
     }
 
     // 6. drum pieces
@@ -581,7 +536,7 @@ void StemSeparator::run()
     auto isChordStem = [] (const juce::String& n) { return n == "piano" || n == "guitar" || n == "other" || n == "harmonies"; };
     // note-guided clean-up / rebuild: instruments only (on voices it would strip consonants and breaths)
     auto isPitched = [] (const juce::String& n) { return n == "bass" || n == "piano" || n == "guitar" || n == "other"; };
-    const size_t totalSteps = total + vocalParts.size();
+    const size_t totalSteps = total;
 
     // MIDI, clean-up, rebuild and files for one pitched (or full-drums) stem
     auto processStem = [&] (StemInfo& info, StereoStem& st, const juce::String& baseName) -> bool
@@ -612,6 +567,7 @@ void StemSeparator::run()
             {
                 // Basic Pitch: much better than the real-time detector on chords (piano F1 0.79 vs 0.52 in our tests)
                 a2m::ml::bp::Params bpp;
+                bpp.minLenFrames = std::max (1, (int) std::lround (settings.minLengthMs * 0.0861328125));
                 bpp.lowMidi = settings.lowNote;
                 bpp.highMidi = settings.highNote;
                 bpp.onsetThresh = juce::jlimit (0.3f, 0.7f, 0.7f - 0.4f * settings.sensitivity);
@@ -626,8 +582,17 @@ void StemSeparator::run()
                 if (cancelled()) return false;
                 if (err.empty())
                 {
+                    std::sort (bpNotes.begin(), bpNotes.end(), [] (const auto& a, const auto& b) { return a.start < b.start; });
+                    std::vector<double> ends;
+                    const float gate = juce::Decibels::decibelsToGain (settings.thresholdDb);
                     for (auto& n : bpNotes)
                     {
+                        ends.erase (std::remove_if (ends.begin(), ends.end(), [&] (double t) { return t <= n.start; }), ends.end());
+                        if ((int) ends.size() >= settings.maxPolyphony) continue;
+                        const int first = juce::jlimit (0, len, (int) (n.start * sr));
+                        const int last = juce::jlimit (first, len, (int) (n.end * sr));
+                        if (std::none_of (mono.begin() + first, mono.begin() + last, [gate] (float x) { return std::abs (x) >= gate; })) continue;
+                        ends.push_back (n.end);
                         const double s0 = notesStartPpq + (n.start * sr + padSamples) * ppqPerSample;
                         const double s1 = notesStartPpq + (n.end * sr + padSamples) * ppqPerSample;
                         const int full = juce::jlimit (1, 127, (int) std::lround (127.0f * std::sqrt (juce::jlimit (0.0f, 1.0f, n.amplitude))));
@@ -688,18 +653,6 @@ void StemSeparator::run()
         stemsAudio[i] = {};
         result.push_back (std::move (info));
 
-        if (result.back().name == "vocals")
-            for (size_t p = 0; p < vocalParts.size(); ++p)
-            {
-                StemInfo vi;
-                vi.name = juce::String (vocalNames[p]);
-                vi.parent = "vocals";
-                vi.channel = 1 + (int) p;
-                if (! processStem (vi, vocalParts[p], "Vocals - " + vi.displayName())) { finish(); return; }
-                vocalParts[p] = {};
-                result.push_back (std::move (vi));
-            }
-
         if (result.back().name == "drums")
             for (size_t p = 0; p < pieceInfos.size(); ++p)
             {
@@ -718,10 +671,9 @@ void StemSeparator::run()
 
     std::stable_sort (result.begin(), result.end(), [] (const StemInfo& a, const StemInfo& b) { return stemOrder (a.name) < stemOrder (b.name); });
 
-    const bool haveVocalParts = std::any_of (result.begin(), result.end(), [] (const StemInfo& s) { return s.isVocalPart(); });
     std::vector<NoteTools::Track> all;
     for (auto& s : result)
-        if (! s.silent && ! s.isDrumPiece() && ! (haveVocalParts && s.name == "vocals")) all.push_back ({ s.displayName(), s.channel, &s.notes });
+        if (! s.silent && ! s.isDrumPiece()) all.push_back ({ s.displayName(), s.channel, &s.notes });
     if (! all.empty())
         NoteTools::write (NoteTools::build (all, tempo.usedBpm, r.sigNum, r.sigDen, 0.0, basePpq),
                           r.outputFolder.getChildFile ("All stems.mid"));

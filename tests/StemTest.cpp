@@ -63,9 +63,8 @@ int main (int argc, char** argv)
     }
     r.splitDrums = juce::SystemStats::getEnvironmentVariable ("A2M_SPLIT_DRUMS", "1") != "0";
     r.cpuUse = 2;
-    r.cleanup = (float) juce::SystemStats::getEnvironmentVariable ("A2M_CLEANUP", "0.6").getDoubleValue();
+    r.cleanup = (float) juce::SystemStats::getEnvironmentVariable ("A2M_CLEANUP", "0.8").getDoubleValue();
     r.rebuildDrums = juce::SystemStats::getEnvironmentVariable ("A2M_REBUILD", "1") != "0";
-    r.splitVocals = juce::SystemStats::getEnvironmentVariable ("A2M_SPLIT_VOCALS", "1") != "0";
     r.chordModel = juce::SystemStats::getEnvironmentVariable ("A2M_CHORDS", "1") != "0";
     r.rebuildInstruments = juce::SystemStats::getEnvironmentVariable ("A2M_REBUILD_INST", "0") != "0";
     r.model = (argc > 3 && juce::String (argv[3]) == "6") ? StemSeparator::Model::SixStems : StemSeparator::Model::FourStems;

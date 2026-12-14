@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(Stemidi VERSION 1.3.0 LANGUAGES C CXX)
+project(Stemidi VERSION 1.4.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -31,6 +31,10 @@ target_include_directories(a2m_demucs PRIVATE ${eigen_SOURCE_DIR} ThirdParty/dem
 target_compile_features(a2m_demucs PUBLIC cxx_std_17)
 target_compile_definitions(a2m_demucs PRIVATE EIGEN_MPL2_ONLY _USE_MATH_DEFINES NOMINMAX)
 set_target_properties(a2m_demucs PROPERTIES POSITION_INDEPENDENT_CODE ON)
+if(APPLE)
+  target_compile_definitions(a2m_demucs PRIVATE EIGEN_USE_BLAS)
+  target_link_libraries(a2m_demucs PUBLIC "-framework Accelerate")
+endif()
 if(MSVC)
   target_compile_options(a2m_demucs PRIVATE /O2 /fp:fast /bigobj /EHsc /wd4244 /wd4267 /wd4305)
 else()
