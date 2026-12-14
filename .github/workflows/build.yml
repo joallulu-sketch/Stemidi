@@ -68,7 +68,8 @@ jobs:
           if [ "$RUNNER_OS" = "Linux" ]; then xvfb-run -a "$exe" --synth stem-out 6; else "$exe" --synth stem-out 6; fi
 
       - name: ARA2 test (audio event through Stemidi, knobs measured on the audio)
-        if: runner.os != 'Windows'
+        # Intel Mac runners have no ffmpeg bottle and do not represent Apple silicon; see ara-arm.yml
+        if: runner.os == 'Linux'
         timeout-minutes: 40
         shell: bash
         run: |
