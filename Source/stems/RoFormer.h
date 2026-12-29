@@ -85,7 +85,8 @@ inline std::string separate (const juce::File& modelFile, const float* left, con
     {
         // One chunk needs about 2.3 GB of working memory, so chunks run one after another and the
         // cores are used inside each model run instead.
-        if (juce::SystemStats::getEnvironmentVariable ("A2M_ACCEL", "1") == "0") tryAccelerator = false;
+        // Core ML is opt-in for testing only: on a 16 GB M1 Pro this graph grew to 49 GB and was slower than the CPU.
+        if (juce::SystemStats::getEnvironmentVariable ("A2M_ACCEL", "0") != "1") tryAccelerator = false;
         ml::Session session (modelFile, juce::jmax (1, threads), tryAccelerator, true);
         const int parallel = 1;
         std::fprintf (stderr, "BS-RoFormer: %s, %d threads\n", session.usesAccelerator() ? "Core ML accelerator" : "CPU", threads);

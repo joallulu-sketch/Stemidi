@@ -44,4 +44,4 @@ jobs:
       - name: Speed, 63 s of music, Core ML (GPU / Neural Engine)
         if: always()
         timeout-minutes: 40
-        run: A2M_QUICK=1 ./build/A2MRoformerTest_artefacts/Release/A2MRoformerTest models/libonnxruntime.1.32.0.dylib models/bs_roformer_sw_6stem_fp16.onnx models long_mix.wav 2
+        run: A2M_ACCEL=1 A2M_QUICK=1 ./build/A2MRoformerTest_artefacts/Release/A2MRoformerTest models/libonnxruntime.1.32.0.dylib models/bs_roformer_sw_6stem_fp16.onnx models long_mix.wav 2

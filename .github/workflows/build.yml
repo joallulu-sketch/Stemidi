@@ -97,7 +97,7 @@ jobs:
           rof=$(find build -type f -name A2MRoformerTest -not -path "*.dSYM*" | head -n 1)
           lib=$(find models -name "libonnxruntime*" | head -n 1)
           echo "--- engine timing, CPU only"; A2M_ACCEL=0 A2M_QUICK=1 "$rof" "$lib" models/bs_roformer_sw_6stem_fp16.onnx models ara_mix.wav 2 || true
-          if [ "$RUNNER_OS" = "macOS" ]; then echo "--- engine timing, Core ML"; A2M_QUICK=1 timeout 900 "$rof" "$lib" models/bs_roformer_sw_6stem_fp16.onnx models ara_mix.wav 2 || true; fi
+          if [ "$RUNNER_OS" = "macOS" ]; then echo "--- engine timing, Core ML"; A2M_ACCEL=1 A2M_QUICK=1 timeout 900 "$rof" "$lib" models/bs_roformer_sw_6stem_fp16.onnx models ara_mix.wav 2 || true; fi
 
       - name: pluginval (strictness 5)
         shell: bash
