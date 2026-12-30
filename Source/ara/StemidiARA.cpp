@@ -134,7 +134,10 @@ void DocumentController::didEnableAudioSourceSamplesAccess (juce::ARAAudioSource
 
 void DocumentController::willEnableAudioSourceSamplesAccess (juce::ARAAudioSource* src, bool enable)
 {
-    if (! enable) stopAnalysis (src, false);
+    if (enable) return;
+    // Hosts withdraw access during ordinary edits. Once the audio is copied the separation can carry on.
+    if (const auto c = getCache (src); c != nullptr && c->readDone.load()) return;
+    stopAnalysis (src, false);
 }
 
 void DocumentController::willUpdateAudioSourceProperties (juce::ARAAudioSource* src, juce::ARAAudioSource::PropertiesPtr p)
@@ -219,6 +222,7 @@ void DocumentController::startAnalysis (juce::ARAAudioSource* src)
                 }
             }
             reader.reset();
+            cache->readDone = true;
         }
 
         if (loadCache (cacheFile, *cache))

@@ -247,6 +247,7 @@ int main (int argc, char** argv)
     const auto early = render (*plugin, ph, jmin (n, 44100));
     std::printf ("while analysing: %.1f dBFS\n", rmsDb (early));
 
+    bool accessFail = false;
     const auto t0 = Time::getMillisecondCounterHiRes();
     while (updates->completed.load() == 0)
     {
@@ -256,6 +257,18 @@ int main (int argc, char** argv)
         if (Time::getMillisecondCounterHiRes() - lastPrint > 15000.0)
         {
             lastPrint = Time::getMillisecondCounterHiRes();
+            static bool toggled = false;
+            if (! toggled && updates->progress.load() > 0.05f)
+            {
+                // what a DAW does around edits: must not cancel or restart the separation
+                toggled = true;
+                const float before = updates->progress.load();
+                source->source.enableAudioSourceSamplesAccess (false);
+                source->source.enableAudioSourceSamplesAccess (true);
+                for (int i = 0; i < 20; ++i) { dc.notifyModelUpdates(); MessageManager::getInstance()->runDispatchLoopUntil (100); }
+                std::printf ("  audio access withdrawn and restored: analysis %.0f%% -> %.0f%%\n", before * 100.0f, updates->progress.load() * 100.0f);
+                if (updates->progress.load() < before) { std::puts ("  -> the separation restarted"); accessFail = true; }
+            }
             std::printf ("  %.0f s: analysis %.0f%%\n", (lastPrint - t0) / 1000.0, updates->progress.load() * 100.0);
         }
         if (Time::getMillisecondCounterHiRes() - t0 > 3600.0 * 1000.0) { std::puts ("FAIL: analysis timed out"); return 1; }
@@ -263,6 +276,7 @@ int main (int argc, char** argv)
     const double analysis = (Time::getMillisecondCounterHiRes() - t0) / 1000.0;
     std::printf ("analysis: %.1f s for %.1f s of audio\n", analysis, n / 44100.0);
 
+    if (accessFail) ++fails;
     const auto full = render (*plugin, ph, n);
     const double sdrFull = sdr (full, mix);
     std::printf ("all stems at 0 dB: %.1f dBFS, matches the original event to %.1f dB SDR\n", rmsDb (full), sdrFull);

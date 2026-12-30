@@ -20,6 +20,7 @@ struct StemCache
     std::atomic<int> state { idle };
     std::atomic<float> progress { 0.0f };
     std::atomic<bool> cancel { false };
+    std::atomic<bool> readDone { false }; // the job has copied the audio and no longer needs the host
     std::mutex readMutex;          // held while the job reads host samples
     std::mutex sourceMutex;        // guards source (cleared when the host removes it)
     juce::ARAAudioSource* source = nullptr;
