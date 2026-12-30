@@ -112,9 +112,10 @@ struct PlayHead final : AudioPlayHead
 {
     Optional<PositionInfo> getPosition() const override
     {
-        PositionInfo p; p.setTimeInSamples (time); p.setTimeInSeconds ((double) time / 44100.0); p.setIsPlaying (true); return p;
+        PositionInfo p; p.setTimeInSamples (time); p.setTimeInSeconds ((double) time / rate); p.setIsPlaying (true); return p;
     }
     int64 time = 0;
+    double rate = 44100.0;
 };
 
 AudioBuffer<float> render (AudioPluginInstance& p, PlayHead& ph, int n)
@@ -237,14 +238,16 @@ int main (int argc, char** argv)
 
     PlayHead ph;
     plugin->setPlayHead (&ph);
-    plugin->setPlayConfigDetails (2, 2, 44100.0, 512);
-    plugin->prepareToPlay (44100.0, 512);
+    const double rate = source->reader->sampleRate;
+    ph.rate = rate;
+    plugin->setPlayConfigDetails (2, 2, rate, 512);
+    plugin->prepareToPlay (rate, 512);
     const int n = (int) source->reader->lengthInSamples;
     const auto mix = loadWav (mixFile);
     int fails = 0;
 
     // before analysis finishes the event must still play (original audio)
-    const auto early = render (*plugin, ph, jmin (n, 44100));
+    const auto early = render (*plugin, ph, jmin (n, (int) rate));
     std::printf ("while analysing: %.1f dBFS\n", rmsDb (early));
 
     bool accessFail = false;
@@ -274,13 +277,13 @@ int main (int argc, char** argv)
         if (Time::getMillisecondCounterHiRes() - t0 > 3600.0 * 1000.0) { std::puts ("FAIL: analysis timed out"); return 1; }
     }
     const double analysis = (Time::getMillisecondCounterHiRes() - t0) / 1000.0;
-    std::printf ("analysis: %.1f s for %.1f s of audio\n", analysis, n / 44100.0);
+    std::printf ("analysis: %.1f s for %.1f s of audio\n", analysis, n / rate);
 
     if (accessFail) ++fails;
     const auto full = render (*plugin, ph, n);
     const double sdrFull = sdr (full, mix);
     std::printf ("all stems at 0 dB: %.1f dBFS, matches the original event to %.1f dB SDR\n", rmsDb (full), sdrFull);
-    if (sdrFull < 12.0) { std::puts ("  -> stems do not add back up to the event"); ++fails; }
+    if (sdrFull < 20.0) { std::puts ("  -> stems do not add back up to the event"); ++fails; }
 
     setParam (*plugin, "Vocals level", -60.0f);
     const auto noVox = render (*plugin, ph, n);
@@ -310,6 +313,25 @@ int main (int argc, char** argv)
     const auto loudDrums = render (*plugin, ph, n);
     std::printf ("Drums knob +6 dB: %.1f dBFS (%+.1f dB)\n", rmsDb (loudDrums), rmsDb (loudDrums) - rmsDb (full));
     if (std::abs (rmsDb (loudDrums) - rmsDb (full)) < 0.3) ++fails;
+
+    // A2M_OUT=<folder>: also save what the event sounds like with each stem selected under Play
+    if (const auto outDir = SystemStats::getEnvironmentVariable ("A2M_OUT", {}); outDir.isNotEmpty())
+    {
+        setParam (*plugin, "Drums level", 0.0f);
+        for (auto* prm : plugin->getParameters())
+            if (prm->getName (100) == "Stem focus")
+                for (auto* choice : { "Vocals only", "Drums only", "Bass only", "Guitar only", "Piano only", "Other only", "No vocals (karaoke)" })
+                {
+                    prm->setValueNotifyingHost (prm->getValueForText (choice));
+                    const auto b = render (*plugin, ph, n);
+                    auto f = File (outDir).getChildFile (String (choice).upToFirstOccurrenceOf (" (", false, false) + ".wav");
+                    f.getParentDirectory().createDirectory();
+                    f.deleteFile();
+                    std::unique_ptr<AudioFormatWriter> w (WavAudioFormat().createWriterFor (new FileOutputStream (f), rate, 2, 24, {}, 0));
+                    w->writeFromAudioSampleBuffer (b, 0, n);
+                    std::printf ("saved %s (%.1f dBFS)\n", f.getFileName().toRawUTF8(), rmsDb (b));
+                }
+    }
 
     plugin->releaseResources();
     {

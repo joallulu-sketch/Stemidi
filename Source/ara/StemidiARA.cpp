@@ -3,12 +3,13 @@
 #include "../stems/StemSeparator.h"
 #include "../stems/RoFormer.h"
 #include "../ml/MlModels.h"
+#include "../dsp/Resample.h"
 
 namespace stemidi::ara
 {
 namespace
 {
-constexpr int kCacheVersion = 2;
+constexpr int kCacheVersion = 3   /* 3: zero-delay resampling */;
 
 juce::String cacheKey (const juce::ARAAudioSource* src)
 {
@@ -21,13 +22,7 @@ int16_t toI16 (float v) noexcept { return (int16_t) juce::jlimit (-32767, 32767,
 
 std::vector<float> resample (const std::vector<float>& in, double fromRate, double toRate, size_t outLen)
 {
-    std::vector<float> out (outLen, 0.0f);
-    if (fromRate == toRate) { std::copy_n (in.begin(), std::min (in.size(), outLen), out.begin()); return out; }
-    juce::LagrangeInterpolator interp;
-    std::vector<float> padded (in);
-    padded.resize (in.size() + 64, 0.0f);
-    interp.process (fromRate / toRate, padded.data(), out.data(), (int) outLen, (int) padded.size(), 0);
-    return out;
+    return a2m::resampleOffline (in.data(), in.size(), fromRate, toRate, outLen);
 }
 
 bool loadCache (const juce::File& f, StemCache& c)

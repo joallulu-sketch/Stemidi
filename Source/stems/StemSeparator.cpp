@@ -1,4 +1,5 @@
 #include "StemSeparator.h"
+#include "../dsp/Resample.h"
 #include "Fast.h"
 #include "StemDsp.h"
 #include "../ml/MlModels.h"
@@ -356,9 +357,8 @@ void StemSeparator::run()
     }
     else
     {
-        juce::LagrangeInterpolator li, ri; // ~2 samples latency; content above 20 kHz is irrelevant here
-        li.process (ratio, src.getReadPointer (0), mixL.data(), len);
-        ri.process (ratio, src.getReadPointer (1), mixR.data(), len);
+        mixL = a2m::resampleOffline (src.getReadPointer (0), (size_t) srcLen, srcSr, sr, (size_t) len);
+        mixR = a2m::resampleOffline (src.getReadPointer (1), (size_t) srcLen, srcSr, sr, (size_t) len);
     }
     src.setSize (1, 1);
 
