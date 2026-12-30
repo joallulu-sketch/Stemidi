@@ -1,0 +1,36 @@
+name: Mac test build (Apple silicon plug-in)
+# Hosted Mac runners are often unavailable, so the same build is offered to several images.
+on:
+  push:
+    branches: [ ara2-mac ]
+  workflow_dispatch:
+jobs:
+  mac:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ macos-14, macos-15, macos-26, macos-15-intel ]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build (arm64)
+        run: |
+          which ninja || brew install ninja
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64 -DA2M_BUILD_TESTS=OFF -DA2M_BUILD_ARA_TEST=ON
+          cmake --build build --target Stemidi_VST3 A2MAraTest --parallel 4
+      - name: Package
+        run: |
+          mkdir package
+          cp -R build/Stemidi_artefacts/Release/VST3/Stemidi.vst3 package/
+          cp build/A2MAraTest_artefacts/Release/A2MAraTest package/
+          cp LICENSE THIRD_PARTY_NOTICES.md package/
+          codesign --force --deep -s - package/Stemidi.vst3
+          codesign --verify --strict package/Stemidi.vst3
+          lipo -archs package/Stemidi.vst3/Contents/MacOS/Stemidi
+          plutil -p package/Stemidi.vst3/Contents/Info.plist | grep Version
+          ditto -ck package Stemidi-1.5.0-ara-test.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mac-${{ matrix.os }}
+          path: Stemidi-1.5.0-ara-test.zip
